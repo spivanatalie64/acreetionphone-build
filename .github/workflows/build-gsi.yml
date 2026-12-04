@@ -80,11 +80,17 @@ jobs:
             sudo mkswap /dev/zram0 >/dev/null 2>&1; echo "zram mkswap rc=$?"
             sudo swapon -p 100 /dev/zram0; echo "zram swapon rc=$?"
           fi
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 status=none
+          # A SECOND swapfile: /swapfile already exists and is the
+          # image's live 3 GiB swap (every earlier attempt to
+          # fallocate/dd/mkswap it failed with "Text file busy" /
+          # "is mounted" -- that was the whole swap mystery).
+          # soong_build analysis peaks above the 16 GB RAM
+          # (heartbeat-measured), so this headroom is load-bearing.
+          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384 status=none
           echo "dd rc=$?"
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile; echo "mkswap rc=$?"
-          sudo swapon /swapfile; echo "swapon rc=$?"
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2; echo "mkswap rc=$?"
+          sudo swapon /swapfile2; echo "swapon rc=$?"
           set -e
           df -h; free -h
 
@@ -174,7 +180,7 @@ jobs:
           # Cap the Go runtime's heap for soong_build (analysis of a
           # full tree is the memory peak; an uncapped Go heap on a
           # 16 GB runner invites the OOM killer / agent death).
-          export GOMEMLIMIT=10GiB
+          export GOMEMLIMIT=8GiB
           export GOGC=40
           ccache -M 12G
           ccache -o compression=true
