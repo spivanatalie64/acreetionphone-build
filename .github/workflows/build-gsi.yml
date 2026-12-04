@@ -111,7 +111,7 @@ jobs:
             mkdir -p "$GITHUB_WORKSPACE/ccdl"
             gh release download ccache-cache -D "$GITHUB_WORKSPACE/ccdl" -p 'ccache.tar.zst.*' || true
             if ls "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* >/dev/null 2>&1; then
-              cat "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* | tar --zstd -xf - -C "$HOME/.ccache"
+              cat "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* | zstd -d -q -c | tar -xf - -C "$HOME/.ccache"
               echo "ccache restored:"; du -sh "$HOME/.ccache"
             fi
             rm -rf "$GITHUB_WORKSPACE/ccdl"
@@ -130,7 +130,9 @@ jobs:
         id: compile
         continue-on-error: true
         run: |
-          set -uo pipefail
+          set -o pipefail
+          # No `set -u` here: build/envsetup.sh is not nounset-safe
+          # ("line 21: TOP: unbound variable", run 47298808578).
           cd "$GITHUB_WORKSPACE/tree"
           export USE_CCACHE=1
           export CCACHE_EXEC="$(which ccache)"
@@ -155,7 +157,9 @@ jobs:
           set -uo pipefail
           if [ -d "$HOME/.ccache" ] && [ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]; then
             cd "$HOME"
-            tar --zstd -10 -cf "$GITHUB_WORKSPACE/ccache.tar.zst" .ccache
+            # Via the zstd binary: `tar --zstd -10` archives nothing
+            # (same GNU tar level-flag trap as the tree pack).
+            tar -cf - .ccache | zstd -6 -T0 -q -o "$GITHUB_WORKSPACE/ccache.tar.zst"
             cd "$GITHUB_WORKSPACE"
             split -b 1900M -d -a 3 ccache.tar.zst ccache.tar.zst.
             rm ccache.tar.zst
