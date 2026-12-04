@@ -66,9 +66,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
             bc bison build-essential ccache curl flex gperf git gnupg \
-            libelf-dev liblz4-tool libssl-dev libxml2-utils lzop \
+            libelf-dev libssl-dev libxml2-utils lzop \
             pngcrush python3 rsync schedtool squashfs-tools xsltproc \
             zip zlib1g-dev zstd jq imagemagick > /dev/null
+          # The lz4 CLI package was renamed between Ubuntu releases
+          # (liblz4-tool -> lz4; run 47295725584 died on the old name
+          # under the ubuntu-26.04 image). Take whichever exists.
+          sudo apt-get install -y -qq lz4 > /dev/null 2>&1 \
+            || sudo apt-get install -y -qq liblz4-tool > /dev/null 2>&1 \
+            || true
           git config --global user.email "build@acreetionphone.local"
           git config --global user.name "AcreetionPhone CI"
 
