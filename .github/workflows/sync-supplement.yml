@@ -122,9 +122,42 @@ jobs:
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
-          # `repo list` prints "path : name" for the resolved
-          # manifest (local manifests already applied).
-          repo list | awk -F' : ' '{print $2}' | sort -u > "$GITHUB_WORKSPACE/all-projects.txt"
+          # (`repo list` prints NOTHING before the first sync --
+          # supplement run 1 died on exactly that -- so resolve
+          # the manifest XML directly: walk <include>s from
+          # .repo/manifests/default.xml, collect <project> names,
+          # subtract every <remove-project> in the manifest files
+          # and in the local manifests written above.)
+          python3 - <<'PYEOF'
+          import os, re, sys
+          root = ".repo/manifests"
+          seen_files, projects, removals = set(), [], set()
+          def walk(path):
+              if path in seen_files or not os.path.exists(path):
+                  return
+              seen_files.add(path)
+              text = open(path, encoding="utf-8", errors="replace").read()
+              for m in re.finditer(r'<include\s+name="([^"]+)"', text):
+                  walk(os.path.join(root, m.group(1)))
+              for m in re.finditer(r'<project\s+[^>]*?name="([^"]+)"', text):
+                  projects.append(m.group(1))
+              for m in re.finditer(r'<remove-project\s+[^>]*?name="([^"]+)"', text):
+                  removals.add(m.group(1))
+          walk(os.path.join(root, "default.xml"))
+          lm = ".repo/local_manifests"
+          if os.path.isdir(lm):
+              for f in sorted(os.listdir(lm)):
+                  if f.endswith(".xml"):
+                      text = open(os.path.join(lm, f), encoding="utf-8", errors="replace").read()
+                      for m in re.finditer(r'<remove-project\s+[^>]*?name="([^"]+)"', text):
+                          removals.add(m.group(1))
+          eff = sorted({p for p in projects if p not in removals})
+          print(f"manifest projects: {len(set(projects))}, removals: {len(removals)}, effective: {len(eff)}")
+          if len(eff) < 500:
+              print("ERROR: suspiciously few effective projects -- manifest resolution failed", file=sys.stderr)
+              sys.exit(1)
+          open(os.environ["GITHUB_WORKSPACE"] + "/all-projects.txt", "w").write("\n".join(eff) + "\n")
+          PYEOF
           wc -l "$GITHUB_WORKSPACE/all-projects.txt"
           {
             echo '<?xml version="1.0" encoding="UTF-8"?>'
