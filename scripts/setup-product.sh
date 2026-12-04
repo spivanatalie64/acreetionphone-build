@@ -13,6 +13,29 @@ cp "$SRC/overlay/vendor/acreetion/products/gsi_acreetion.mk" "$TREE/vendor/acree
 cp "$SRC/overlay/vendor/acreetion/bootanimation/bootanimation.zip" "$TREE/vendor/acreetion/bootanimation/"
 cp "$SRC/overlay/vendor/acreetion/bootanimation/acreetionos-logo-transparent.png" "$TREE/vendor/acreetion/bootanimation/"
 
+# Slim-tree namespace stubs. The sync job's slim manifest removes
+# projects a GSI never builds (e.g. LineageOS/android_hardware_
+# google_pixel -> hardware/google/pixel). Soong analysis is global,
+# though: a KEPT module whose soong_namespace imports a removed
+# project's namespace fails the entire analysis (build run 21,
+# verbatim: hardware/lineage/interfaces/power-libperfmgr/Android.bp:
+# module "soong_namespace": namespace hardware/google/pixel does
+# not exist). A bare soong_namespace in an otherwise empty
+# directory satisfies the import while adding NO module to the
+# build -- the GSI product includes nothing from these namespaces.
+# If a kept module actually DEPENDS on a module from a removed
+# project, that surfaces as its own undefined-module error and is
+# handled on its own evidence, not pre-emptively.
+stub_namespace() {
+  local dir="$1"
+  if [ ! -d "$TREE/$dir" ]; then
+    mkdir -p "$TREE/$dir"
+    printf 'soong_namespace {\n}\n' > "$TREE/$dir/Android.bp"
+    echo "[setup-product] namespace stub created: $dir"
+  fi
+}
+stub_namespace hardware/google/pixel
+
 # Find the product makefile that registers lineage_gsi_arm64.
 GSI_MK="$(grep -rl 'lineage_gsi_arm64' --include=AndroidProducts.mk "$TREE/vendor" "$TREE/device" 2>/dev/null | head -1 || true)"
 if [ -z "$GSI_MK" ]; then
