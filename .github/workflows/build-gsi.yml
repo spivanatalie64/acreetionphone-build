@@ -53,12 +53,22 @@ jobs:
             /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli || true
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           sudo apt-get clean || true
-          # Swap, LOUDLY: the silent version never actually turned
-          # on (runs showed only the image's stock 3 GiB), and the
-          # build step died with SIGTERM during Soong analysis on
-          # two runners -- memory pressure is the prime suspect.
+          # Memory-pressure defenses, from hard evidence:
+          # - fallocate FAILS on these runners (rc=1, overlay fs), so
+          #   the swapfile never existed; dd writes real blocks.
+          # - The build step died with SIGTERM at the exact same
+          #   point (start of soong_build analysis, the memory peak)
+          #   on THREE runners, with the agent's post-steps skipped:
+          #   the signature of Ubuntu 26.04's systemd-oomd killing
+          #   the job cgroup under memory pressure (it TERMs first;
+          #   the kernel OOM killer would SIGKILL). Stop + mask it.
           set +e
-          sudo fallocate -l 12G /swapfile; echo "fallocate rc=$?"
+          sudo systemctl stop systemd-oomd systemd-oomd.socket
+          echo "oomd stop rc=$?"
+          sudo systemctl mask systemd-oomd
+          echo "oomd mask rc=$?"
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 status=none
+          echo "dd rc=$?"
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile; echo "mkswap rc=$?"
           sudo swapon /swapfile; echo "swapon rc=$?"
