@@ -36,7 +36,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # ubuntu-22.04, NOT ubuntu-latest (currently a 26.04 image):
+    # four runs on the 26.04 runners died with SIGTERM at the start
+    # of soong_build analysis (the memory peak), the swapfile could
+    # not even be created there (fallocate AND dd rc=1), and 22.04
+    # is the standard documented AOSP build host anyway.
+    runs-on: ubuntu-22.04
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
@@ -67,6 +72,14 @@ jobs:
           echo "oomd stop rc=$?"
           sudo systemctl mask systemd-oomd
           echo "oomd mask rc=$?"
+          # Compressed-RAM swap: worth a try on this image; module
+          # loading is often blocked on hosted runners, hence loud.
+          sudo modprobe zram num_devices=1; echo "modprobe zram rc=$?"
+          if [ -b /dev/zram0 ]; then
+            echo 12G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0 >/dev/null 2>&1; echo "zram mkswap rc=$?"
+            sudo swapon -p 100 /dev/zram0; echo "zram swapon rc=$?"
+          fi
           sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 status=none
           echo "dd rc=$?"
           sudo chmod 600 /swapfile
