@@ -53,10 +53,16 @@ jobs:
             /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli || true
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           sudo apt-get clean || true
-          sudo fallocate -l 8G /swapfile || true
-          sudo chmod 600 /swapfile || true
-          sudo mkswap /swapfile >/dev/null 2>&1 || true
-          sudo swapon /swapfile || true
+          # Swap, LOUDLY: the silent version never actually turned
+          # on (runs showed only the image's stock 3 GiB), and the
+          # build step died with SIGTERM during Soong analysis on
+          # two runners -- memory pressure is the prime suspect.
+          set +e
+          sudo fallocate -l 12G /swapfile; echo "fallocate rc=$?"
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile; echo "mkswap rc=$?"
+          sudo swapon /swapfile; echo "swapon rc=$?"
+          set -e
           df -h; free -h
 
       - name: Install build deps
@@ -142,6 +148,11 @@ jobs:
           export USE_CCACHE=1
           export CCACHE_EXEC="$(which ccache)"
           export CCACHE_DIR="$HOME/.ccache"
+          # Cap the Go runtime's heap for soong_build (analysis of a
+          # full tree is the memory peak; an uncapped Go heap on a
+          # 16 GB runner invites the OOM killer / agent death).
+          export GOMEMLIMIT=10GiB
+          export GOGC=40
           ccache -M 12G
           ccache -o compression=true
           ccache -z
