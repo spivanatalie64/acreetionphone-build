@@ -115,6 +115,29 @@ jobs:
           du -sh .
           df -h
 
+      - name: Restore tree supplement (iteration-4 projects, if present)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # The slim v4 tree omits the device/Pixel/HAL projects;
+          # Soong's global analysis references them anyway (runs
+          # 21/22: pixel namespace, cuttlefish_base). The
+          # supplement cache (sync-supplement.yml) carries the
+          # genuine projects; restore it OVER the tree. Optional
+          # only in the sense that its absence reproduces the
+          # run 21/22 analysis errors, loudly, in the build log.
+          if gh release view tree-supplement >/dev/null 2>&1 && \
+             gh release view tree-supplement --json assets -q '.assets[].name' \
+               | grep -qx 'supplement.tar.zst-CHUNKS.sha256'; then
+            python3 scripts/stream_restore.py tree-supplement supplement.tar.zst \
+              "$GITHUB_WORKSPACE/tree"
+            echo "supplement restored"
+          else
+            echo "WARNING: no tree-supplement cache -- analysis will fail on the iteration-4 projects (runs 21/22)"
+          fi
+          df -h
+
       - name: Restore out/ (if a previous run saved one)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -305,8 +328,17 @@ jobs:
           IMG=$(ls "$GITHUB_WORKSPACE"/tree/out/target/product/*/system.img 2>/dev/null | head -1 || true)
           tail -50 "$GITHUB_WORKSPACE/build.log" > build-tail.log || true
           if [ -z "$IMG" ]; then
-            echo "No system.img this run -- ccache was saved; re-run build-gsi to resume warm."
-            exit 0
+            # No image: bank the build tail as a failed-build
+            # release for the record, then FAIL the step -- a
+            # green run with no image is a false success (run 22's
+            # conclusion read "success" while its build died in
+            # analysis). The save step already banked out/+ccache.
+            FTAG="failed-build-$(date -u +%Y%m%d-%H%M)-run${{ github.run_number }}"
+            gh release create "$FTAG" build-tail.log \
+              --title "Failed build tail $FTAG" \
+              --notes "build-gsi run ${{ github.run_number }} produced no system.img; this release carries the last 50 lines of build.log for the attempt ledger. The full job log has the complete record." || true
+            echo "No system.img this run -- see $FTAG and the job log."
+            exit 1
           fi
           cp "$IMG" "$GITHUB_WORKSPACE/system.img"
           cd "$GITHUB_WORKSPACE"
