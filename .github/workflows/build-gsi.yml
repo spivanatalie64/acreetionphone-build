@@ -181,12 +181,26 @@ jobs:
           ccache -z
           source build/envsetup.sh
           lunch acreetion_gsi_arm64-bp1a-userdebug
+          # The build runs in the background of this step with a
+          # 30 s heartbeat: five runs died silently (exit 143, agent
+          # post-steps skipped) a few minutes into the SILENT Soong
+          # analysis phase. The heartbeat keeps step output flowing
+          # and logs the memory trajectory (free + soong_build RSS)
+          # so the next death, if any, is diagnosable.
           timeout --signal=TERM $(( ${{ inputs.build_minutes }} * 60 )) \
-            m systemimage -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-          echo "compile exit: ${PIPESTATUS[0]}"
+            m systemimage -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/build.log" &
+          BUILD_PID=$!
+          while kill -0 "$BUILD_PID" 2>/dev/null; do
+            RSS=$(ps -eo rss,comm --no-headers 2>/dev/null | awk '$2 ~ /soong/ {s+=$1} END {print int(s/1024)}')
+            MEM=$(free -m | awk 'NR==2 {print $3"/"$2}')
+            echo "[heartbeat $(date -u +%H:%M:%S)] mem used/total MB: $MEM, soong RSS MB: ${RSS:-0}"
+            sleep 30
+          done
+          wait "$BUILD_PID"
+          echo "compile pipeline done"
           ccache -s
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
-          df -h
+          df -h; free -h
 
       - name: Save ccache for the next run
         if: always()
