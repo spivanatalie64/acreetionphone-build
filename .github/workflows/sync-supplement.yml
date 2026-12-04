@@ -36,9 +36,10 @@ name: sync-supplement
 # projects the analysis graph references into a small supplement
 # cache. The build job restores it over the main tree, so the
 # analysis graph sees the genuine upstream projects again.
-# Only the kernel prebuilts/tests stay removed: they are
-# consumed by device kernel builds, not by the Soong module
-# graph, and they are the bulk.
+# Run 26 then named the kernel prebuilts too (microdroid's
+# GKI module lists live there), so NOTHING stays removed:
+# the restore set is every slim removal, all four iterations.
+# The "slim" cache split survives purely as transport.
 #
 # Output: release tree-supplement, supplement.tar.zst chunks in
 # the same format as the tree cache (stream_restore.py restores
@@ -139,6 +140,17 @@ jobs:
           platform/external/autotest
           platform/external/linux-kselftest
           device/sample
+          LineageOS/android_kernel_prebuilts_5.10_arm64
+          LineageOS/android_kernel_prebuilts_5.10_x86_64
+          LineageOS/android_kernel_prebuilts_5.15_arm64
+          LineageOS/android_kernel_prebuilts_5.15_x86_64
+          LineageOS/android_kernel_prebuilts_6.1_arm64
+          LineageOS/android_kernel_prebuilts_6.1_x86_64
+          LineageOS/android_kernel_prebuilts_6.6_arm64
+          LineageOS/android_kernel_prebuilts_6.6_x86_64
+          LineageOS/android_kernel_prebuilts_mainline_arm64
+          LineageOS/android_kernel_prebuilts_mainline_x86_64
+          platform/kernel/tests
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
