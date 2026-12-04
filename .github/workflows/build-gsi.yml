@@ -217,7 +217,14 @@ jobs:
           # "is mounted" -- that was the whole swap mystery).
           # soong_build analysis peaks above the 16 GB RAM
           # (heartbeat-measured), so this headroom is load-bearing.
-          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=16384 status=none
+          # 24 GB since run 28: run 27 filled 16 GB of swapfile2
+          # plus the image swap (19,443/19,455 MB) AND the RAM,
+          # and the box died of total commit exhaustion mid-
+          # analysis. Disk math: ~17.5 GB free after restores,
+          # +8 GB more swap leaves ~9.5 GB; analysis itself only
+          # wrote ~2 GB in run 27. If ninja starts, the save
+          # step still banks out/ on an ENOSPC step failure.
+          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=24576 status=none
           echo "dd rc=$?"
           sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2; echo "mkswap rc=$?"
@@ -239,8 +246,13 @@ jobs:
           # Cap the Go runtime's heap for soong_build (analysis of a
           # full tree is the memory peak; an uncapped Go heap on a
           # 16 GB runner invites the OOM killer / agent death).
-          export GOMEMLIMIT=8GiB
-          export GOGC=40
+          # Tightened for run 28 (run 27 still exhausted RAM+swap
+          # with 8GiB/40): harder GC pressure, and GOMAXPROCS=2 to
+          # cap blueprint-parse parallelism -- same modules, same
+          # graph, just fewer concurrent parse stacks.
+          export GOMEMLIMIT=6GiB
+          export GOGC=20
+          export GOMAXPROCS=2
           # 8G not 12G: ccache lives on the same 150 GB disk as the
           # tree + out/; the cap is an accelerator setting only and
           # does not change what gets built.
@@ -249,24 +261,44 @@ jobs:
           ccache -z
           source build/envsetup.sh
           lunch acreetion_gsi_arm64-bp1a-userdebug
-          # The build runs in the background of this step with a
-          # 30 s heartbeat: five runs died silently (exit 143, agent
-          # post-steps skipped) a few minutes into the SILENT Soong
-          # analysis phase. The heartbeat keeps step output flowing
-          # and logs the memory trajectory (free + soong_build RSS)
-          # so the next death, if any, is diagnosable.
-          timeout --signal=TERM $(( ${{ inputs.build_minutes }} * 60 )) \
-            m systemimage -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/build.log" &
-          BUILD_PID=$!
-          while kill -0 "$BUILD_PID" 2>/dev/null; do
-            RSS=$(ps -eo rss,comm --no-headers 2>/dev/null | awk '$2 ~ /soong/ {s+=$1} END {print int(s/1024)}')
-            MEM=$(free -m | awk 'NR==2 {print $3"/"$2}')
-            SWP=$(free -m | awk 'NR==3 {print $3"/"$2}')
-            DISK=$(df -m / | awk 'NR==2 {print $4}')
-            echo "[heartbeat $(date -u +%H:%M:%S)] mem used/total MB: $MEM, swap used/total MB: $SWP, soong RSS MB: ${RSS:-0}, disk free MB: ${DISK:-?}"
-            sleep 30
+          # Protect the runner agent from the OOM killer (run 28):
+          # run 27 died when total commit (RAM + all swap) hit
+          # the ceiling and the AGENT took the shutdown signal
+          # (exit 143, "runner has received a shutdown signal"),
+          # so the always() save step never ran and 27 minutes of
+          # analysis were lost unbanked. With the agent at
+          # oom_score_adj -1000, the kernel picks the build
+          # instead; the step then ends and out/ gets banked.
+          for p in $(pgrep -f 'Runner\.(Listener|Worker)' || true); do
+            echo -1000 | sudo tee "/proc/$p/oom_score_adj" >/dev/null 2>&1 || true
           done
-          wait "$BUILD_PID" || echo "build exited nonzero (see build.log tail in later steps)"
+          # 30 s heartbeat: memory/swap/disk trajectory in the
+          # step log, so any death is diagnosable after the fact.
+          ( while :; do
+              RSS=$(ps -eo rss,comm --no-headers 2>/dev/null | awk '$2 ~ /soong/ {s+=$1} END {print int(s/1024)}')
+              MEM=$(free -m | awk 'NR==2 {print $3"/"$2}')
+              SWP=$(free -m | awk 'NR==3 {print $3"/"$2}')
+              DISK=$(df -m / | awk 'NR==2 {print $4}')
+              echo "[heartbeat $(date -u +%H:%M:%S)] mem used/total MB: $MEM, swap used/total MB: $SWP, soong RSS MB: ${RSS:-0}, disk free MB: ${DISK:-?}"
+              sleep 30
+            done ) &
+          HB_PID=$!
+          # Up to 3 build invocations inside the budget: when an
+          # invocation dies or times out AFTER analysis wrote
+          # out/soong/build.ninja, the next one skips re-analysis
+          # (inputs unchanged) and goes (nearly) straight to
+          # ninja -- resume WITHIN the run, not just across runs.
+          SLICE=$(( ${{ inputs.build_minutes }} * 60 / 3 ))
+          for attempt in 1 2 3; do
+            echo "=== build invocation $attempt of 3 (slice ${SLICE}s) ==="
+            if timeout --signal=TERM "$SLICE" m systemimage -j"$(nproc)" 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"; then
+              echo "build invocation $attempt: SUCCESS"
+              break
+            fi
+            echo "build invocation $attempt: exited nonzero or timed out"
+            ls out/target/product/*/system.img >/dev/null 2>&1 && { echo "system.img exists; stopping invocations"; break; }
+          done
+          kill "$HB_PID" 2>/dev/null || true
           echo "compile pipeline done"
           ccache -s
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
