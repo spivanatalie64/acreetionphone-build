@@ -11,14 +11,22 @@ name: sync-supplement
 #   build run 22: platform_testing's automotive_vsock_proxy
 #     depends on undefined module "cuttlefish_base"
 #     (device/google/cuttlefish, project removed)
+#   build run 23: with those two fixed, analysis reached the
+#     undefined-module batch and reported 12 errors naming only
+#     "tradefed", "compatibility-host-util" and
+#     "compatibility-tradefed" -- all defined in the
+#     tradefederation projects that slim iteration 3 removed
+#     (CTS, which stays, runs ON tradefed; the removal was never
+#     viable, it was only ever masked by the RAM deaths).
 # Rather than re-syncing the whole tree (the full tree + .repo
 # does not fit a free runner's disk -- that is what forced the
 # slimming in the first place), this job syncs ONLY the removed
-# iteration-4 projects into a small supplement cache. The build
-# job restores it over the main tree, so the analysis graph sees
-# the genuine upstream projects again. Kernel prebuilts/tests and
-# device/sample stay removed: they are consumed by device builds
-# and docs, not by the Soong module graph, and they are the bulk.
+# projects the analysis graph references into a small supplement
+# cache. The build job restores it over the main tree, so the
+# analysis graph sees the genuine upstream projects again.
+# Kernel prebuilts/tests and device/sample stay removed: they
+# are consumed by device builds and docs, not by the Soong
+# module graph, and they are the bulk.
 #
 # Output: release tree-supplement, supplement.tar.zst chunks in
 # the same format as the tree cache (stream_restore.py restores
@@ -61,35 +69,17 @@ jobs:
           cd "$GITHUB_WORKSPACE/tree"
           repo init -u https://github.com/LineageOS/android.git \
             -b lineage-22.2 --depth=1 --no-clone-bundle --partial-clone
-          # Iterations 1-3 of the slim manifest ONLY (identical to
-          # sync-tree.yml minus the fourth block): those removals
-          # are analysis-proven. The fourth block is what this
-          # supplement exists to undo, selectively.
+          # No slim local manifest here at all: the inverse
+          # manifest generated below removes everything that is
+          # not in the restore set, so a base slim would only risk
+          # excluding a restore-set project from the resolver's
+          # project list (which is exactly what the verification
+          # at the end of this step checks against).
           mkdir -p .repo/local_manifests
-          cat > .repo/local_manifests/acreetion-slim.xml <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <remove-project name="platform/test/vts" />
-            <remove-project name="platform/test/vts-testcase/hal" />
-            <remove-project name="platform/test/vts-testcase/hal-trace" />
-            <remove-project name="platform/test/vts-testcase/kernel" />
-            <remove-project name="platform/test/vts-testcase/nbu" />
-            <remove-project name="platform/test/vts-testcase/performance" />
-            <remove-project name="platform/test/vts-testcase/security" />
-            <remove-project name="platform/test/vts-testcase/vndk" />
-            <remove-project name="platform/test/cts-root" />
-            <remove-project name="platform/test/suite_harness" />
-            <remove-project name="platform/tools/tradefederation" />
-            <remove-project name="platform/tools/tradefederation/contrib" />
-            <remove-project name="platform/tools/tradefederation/prebuilts" />
-            <remove-project name="platform/external/OpenCL-CTS" />
-            <remove-project name="platform/external/autotest" />
-            <remove-project name="platform/external/linux-kselftest" />
-            <remove-project name="LineageOS/android_external_robolectric" />
-          </manifest>
-          EOF
           # The restore set: every iteration-4 removal except the
-          # kernel prebuilts/tests and device/sample (see header).
+          # kernel prebuilts/tests and device/sample, plus the
+          # tradefederation/harness projects run 23 implicated
+          # (see header).
           cat > "$GITHUB_WORKSPACE/restore-set.txt" <<'EOF'
           device/google/cuttlefish_prebuilts
           device/google/cuttlefish
@@ -119,6 +109,11 @@ jobs:
           platform/hardware/google/graphics/zumapro
           LineageOS/android_hardware_google_pixel
           LineageOS/android_hardware_google_pixel-sepolicy
+          platform/tools/tradefederation
+          platform/tools/tradefederation/contrib
+          platform/tools/tradefederation/prebuilts
+          platform/test/suite_harness
+          platform/test/cts-root
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
@@ -197,6 +192,7 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/tree"
           for f in hardware/google/pixel/Android.bp \
+                   tools/tradefederation \
                    device/google/cuttlefish; do
             if [ -e "$f" ]; then echo "sentinel OK: $f"; else
               echo "sentinel MISSING: $f" >&2; exit 1; fi
