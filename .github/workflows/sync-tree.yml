@@ -76,31 +76,21 @@ jobs:
           #   shallowness is set here, at init.
           repo init -u https://github.com/LineageOS/android.git \
             -b lineage-22.2 --depth=1 --no-clone-bundle --partial-clone
-          # Surgical slimming: test frameworks that are never
-          # dependencies of a system image (names verified against
-          # the lineage-22.2 manifest, 2026-12-04).
+          # Surgical slimming, SECOND iteration: Soong analysis is
+          # global, so removing a project whose Android.bp defines
+          # defaults used by other projects' test modules breaks
+          # the whole build (run 47315934969: removing platform/cts
+          # killed cts_defaults / cts_error_prone_rules /
+          # mts-target-sdk-version-current, referenced from
+          # packages/modules/*/tests). Only leaf standalone trees
+          # that nothing references are removed now.
           mkdir -p .repo/local_manifests
           cat > .repo/local_manifests/acreetion-slim.xml <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <manifest>
-            <remove-project name="platform/cts" />
-            <remove-project name="platform/test/vts" />
-            <remove-project name="platform/test/vts-testcase/hal" />
-            <remove-project name="platform/test/vts-testcase/hal-trace" />
-            <remove-project name="platform/test/vts-testcase/kernel" />
-            <remove-project name="platform/test/vts-testcase/nbu" />
-            <remove-project name="platform/test/vts-testcase/performance" />
-            <remove-project name="platform/test/vts-testcase/security" />
-            <remove-project name="platform/test/vts-testcase/vndk" />
-            <remove-project name="platform/test/cts-root" />
-            <remove-project name="platform/test/suite_harness" />
-            <remove-project name="platform/tools/tradefederation" />
-            <remove-project name="platform/tools/tradefederation/contrib" />
-            <remove-project name="platform/tools/tradefederation/prebuilts" />
             <remove-project name="platform/external/OpenCL-CTS" />
             <remove-project name="platform/external/autotest" />
             <remove-project name="platform/external/linux-kselftest" />
-            <remove-project name="LineageOS/android_external_robolectric" />
           </manifest>
           EOF
 
