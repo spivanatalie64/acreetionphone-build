@@ -24,18 +24,21 @@ name: sync-supplement
 #     graph is global and EVERY slim removal that defines
 #     library modules is referenced by something kept. The
 #     restore set therefore covers ALL slim removals except
-#     kernel prebuilts/tests and device/sample (no Soong
-#     modules). The slimming survives only as a download-size
-#     split (main cache + supplement), not as a smaller graph.
+#     the kernel prebuilts/tests. (device/sample looked like
+#     docs-only too -- build run 25 proved otherwise with the
+#     graph's last single error: the GSI product's own
+#     android_gsi module depends on its apns-full-conf.xml.
+#     The slimming survives only as a download-size split
+#     (main cache + supplement), not as a smaller graph.)
 # Rather than re-syncing the whole tree (the full tree + .repo
 # does not fit a free runner's disk -- that is what forced the
 # slimming in the first place), this job syncs ONLY the removed
 # projects the analysis graph references into a small supplement
 # cache. The build job restores it over the main tree, so the
 # analysis graph sees the genuine upstream projects again.
-# Kernel prebuilts/tests and device/sample stay removed: they
-# are consumed by device builds and docs, not by the Soong
-# module graph, and they are the bulk.
+# Only the kernel prebuilts/tests stay removed: they are
+# consumed by device kernel builds, not by the Soong module
+# graph, and they are the bulk.
 #
 # Output: release tree-supplement, supplement.tar.zst chunks in
 # the same format as the tree cache (stream_restore.py restores
@@ -135,6 +138,7 @@ jobs:
           platform/external/OpenCL-CTS
           platform/external/autotest
           platform/external/linux-kselftest
+          device/sample
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
