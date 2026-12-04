@@ -24,12 +24,23 @@ echo "[setup-product] AndroidProducts.mk with gsi product: $GSI_MK"
 DIR="$(dirname "$GSI_MK")"
 CAND=""
 for mk in $(grep -o '[^ ]*\.mk' "$GSI_MK" | tr -d '\\' | sort -u); do
-  f="$DIR/$mk"
+  # Entries are usually $(LOCAL_DIR)/<file>.mk -- strip the variable
+  # prefix or the resolved path never exists (that is what failed
+  # run 47296568166: zero candidates were ever tested).
+  rel="${mk#\$(LOCAL_DIR)/}"
+  rel="${rel#\$(LOCAL_PATH)/}"
+  f="$DIR/$rel"
+  [ -f "$f" ] || f="$TREE/$rel"
   [ -f "$f" ] || f="$TREE/$mk"
   [ -f "$f" ] || continue
   echo "[setup-product] candidate: $f"
-  if grep -q 'PRODUCT_NAME := lineage_gsi_arm64' "$f"; then CAND="$f"; break; fi
+  if grep -Eq 'PRODUCT_NAME[[:space:]]*:?=[[:space:]]*lineage_gsi_arm64([^A-Za-z0-9_]|$)' "$f"; then CAND="$f"; break; fi
 done
+# Fallback: the file literally named lineage_gsi_arm64.mk.
+if [ -z "$CAND" ] && [ -f "$DIR/lineage_gsi_arm64.mk" ]; then
+  CAND="$DIR/lineage_gsi_arm64.mk"
+  echo "[setup-product] fallback candidate: $CAND"
+fi
 if [ -z "$CAND" ]; then
   echo "[setup-product][ERROR] could not find product mk with PRODUCT_NAME lineage_gsi_arm64" >&2
   exit 1
