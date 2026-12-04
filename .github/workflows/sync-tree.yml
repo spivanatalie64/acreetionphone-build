@@ -39,7 +39,10 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache /usr/local/share/powershell /usr/share/swift \
             /opt/az /opt/microsoft /opt/google /usr/local/.ghcup \
-            /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli || true
+            /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli \
+            /usr/share/gradle-* /usr/share/kotlinc /opt/runner-cache \
+            /opt/actionarchivecache /opt/pipelinesagent-cache \
+            /usr/local/share || true
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           sudo apt-get clean || true
           df -h
@@ -113,6 +116,57 @@ jobs:
             <remove-project name="platform/external/autotest" />
             <remove-project name="platform/external/linux-kselftest" />
             <remove-project name="LineageOS/android_external_robolectric" />
+            <!-- Fourth iteration (disk): sync 8 died at 113 GB /
+                 13 GB free as the branch grew. A GSI builds no
+                 device tree and no kernel, so the Pixel/cuttlefish/
+                 car/x86 device trees, all kernel prebuilts, and the
+                 Pixel-only graphics/camera HAL trees go too.
+                 Kept: device/generic/common + arm64 (the GSI
+                 product itself), all sepolicy trees (small, and
+                 Lineage's sepolicy includes reach into them),
+                 kernel/configs (tiny). -->
+            <remove-project name="device/google/cuttlefish_prebuilts" />
+            <remove-project name="device/google/cuttlefish" />
+            <remove-project name="device/google/cuttlefish_vmm" />
+            <remove-project name="device/google/trout" />
+            <remove-project name="device/google_car" />
+            <remove-project name="LineageOS/android_device_google_atv" />
+            <remove-project name="LineageOS/android_device_google_contexthub" />
+            <remove-project name="device/generic/car" />
+            <remove-project name="device/generic/x86" />
+            <remove-project name="device/generic/x86_64" />
+            <remove-project name="device/generic/armv7-a-neon" />
+            <remove-project name="LineageOS/android_device_generic_goldfish" />
+            <remove-project name="device/generic/goldfish-opengl" />
+            <remove-project name="device/generic/art" />
+            <remove-project name="device/generic/trusty" />
+            <remove-project name="LineageOS/android_device_lineage_atv" />
+            <remove-project name="LineageOS/android_device_lineage_car" />
+            <remove-project name="device/sample" />
+            <remove-project name="kernel/prebuilts/6.1/arm64" />
+            <remove-project name="kernel/prebuilts/6.1/x86-64" />
+            <remove-project name="kernel/prebuilts/6.6/arm64" />
+            <remove-project name="kernel/prebuilts/6.6/x86-64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/6.1/arm64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/6.1/x86-64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/6.6/arm64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/6.6/x86-64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/mainline/arm64" />
+            <remove-project name="kernel/prebuilts/common-modules/virtual-device/mainline/x86-64" />
+            <remove-project name="kernel/prebuilts/mainline/arm64" />
+            <remove-project name="kernel/prebuilts/mainline/x86-64" />
+            <remove-project name="kernel/tests" />
+            <remove-project name="platform/hardware/google/gfxstream" />
+            <remove-project name="platform/hardware/google/aemu" />
+            <remove-project name="LineageOS/android_hardware_google_camera" />
+            <remove-project name="LineageOS/android_hardware_google_gchips" />
+            <remove-project name="LineageOS/android_hardware_google_graphics_common" />
+            <remove-project name="platform/hardware/google/graphics/gs101" />
+            <remove-project name="platform/hardware/google/graphics/gs201" />
+            <remove-project name="platform/hardware/google/graphics/zuma" />
+            <remove-project name="platform/hardware/google/graphics/zumapro" />
+            <remove-project name="LineageOS/android_hardware_google_pixel" />
+            <remove-project name="LineageOS/android_hardware_google_pixel-sepolicy" />
           </manifest>
           EOF
 
