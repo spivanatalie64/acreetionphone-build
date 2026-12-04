@@ -1,0 +1,183 @@
+name: build-gsi
+
+# AcreetionPhone pipeline, source stage 2: build OUR OWN LineageOS
+# 22.2 GSI base image (acreetion_gsi_arm64, systemimage only).
+#
+# Free-runner engineering, deliberately:
+# - disk reclaimed first (maximize-build-space) + 16 GB swap
+# - source tree restored from the tree-cache release (no re-sync)
+# - ccache persisted between runs as release assets: a cold first
+#   build may hit the soft budget below and stop WITHOUT an image;
+#   its ccache is still saved, and the next run resumes warm. The
+#   first build is the expensive one -- that is expected, not a bug.
+# - the build step has a soft timeout so the save steps always run.
+#
+# Output on success: release gsi-base-<date> with the system image
+# (zstd, split if needed) + SHA256SUMS of the raw image. That image
+# is the BASE for the assembly stage in spivanatalie64/acreetion-rom.
+# It is not a finished AcreetionPhone release and it is NOT
+# boot-tested (no ARM hardware in CI).
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_minutes:
+        description: "Soft budget for the compile step (minutes)"
+        default: "240"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-gsi
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Maximize build space + swap
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 1024
+          swap-size-mb: 16384
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+
+      - name: Install build deps
+        run: |
+          set -euo pipefail
+          df -h; free -h
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison build-essential ccache curl flex gperf git gnupg \
+            libelf-dev liblz4-tool libssl-dev libxml2-utils lzop \
+            pngcrush python3 rsync schedtool squashfs-tools xsltproc \
+            zip zlib1g-dev zstd jq imagemagick > /dev/null
+          git config --global user.email "build@acreetionphone.local"
+          git config --global user.name "AcreetionPhone CI"
+
+      - name: Restore source tree from cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dl" "$GITHUB_WORKSPACE/tree"
+          gh release download tree-cache -D "$GITHUB_WORKSPACE/dl" \
+            -p 'tree.tar.zst.*' -p 'TREE-CHUNKS.sha256'
+          cd "$GITHUB_WORKSPACE/dl"
+          sha256sum -c TREE-CHUNKS.sha256
+          cat tree.tar.zst.* | tar --zstd -xf - -C "$GITHUB_WORKSPACE/tree"
+          cd "$GITHUB_WORKSPACE/tree"
+          du -sh .
+          df -h
+
+      - name: Restore ccache (if a previous run saved one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$HOME/.ccache"
+          if gh release view ccache-cache >/dev/null 2>&1; then
+            mkdir -p "$GITHUB_WORKSPACE/ccdl"
+            gh release download ccache-cache -D "$GITHUB_WORKSPACE/ccdl" -p 'ccache.tar.zst.*' || true
+            if ls "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* >/dev/null 2>&1; then
+              cat "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* | tar --zstd -xf - -C "$HOME/.ccache"
+              echo "ccache restored:"; du -sh "$HOME/.ccache"
+            fi
+            rm -rf "$GITHUB_WORKSPACE/ccdl"
+          else
+            echo "no ccache-cache release yet (cold build)"
+          fi
+          df -h
+
+      - name: Inject Acreetion product overlay
+        run: |
+          set -euo pipefail
+          TREE="$GITHUB_WORKSPACE/tree" bash scripts/setup-product.sh
+          cat "$GITHUB_WORKSPACE/tree/device/acreetion/gsi/acreetion_gsi_arm64.mk"
+
+      - name: Build systemimage (soft budget; ccache saved either way)
+        id: compile
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(which ccache)"
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -M 20G
+          ccache -o compression=true
+          ccache -z
+          source build/envsetup.sh
+          lunch acreetion_gsi_arm64-bp1a-userdebug
+          timeout --signal=TERM $(( ${{ inputs.build_minutes }} * 60 )) \
+            m systemimage -j"$(nproc)" 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          echo "compile exit: ${PIPESTATUS[0]}"
+          ccache -s
+          ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
+          df -h
+
+      - name: Save ccache for the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          if [ -d "$HOME/.ccache" ] && [ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]; then
+            cd "$HOME"
+            tar --zstd -10 -cf "$GITHUB_WORKSPACE/ccache.tar.zst" .ccache
+            cd "$GITHUB_WORKSPACE"
+            split -b 1900M -d -a 3 ccache.tar.zst ccache.tar.zst.
+            rm ccache.tar.zst
+            if gh release view ccache-cache >/dev/null 2>&1; then
+              for a in $(gh release view ccache-cache --json assets -q '.assets[].name'); do
+                gh release delete-asset ccache-cache "$a" -y || true
+              done
+            else
+              gh release create ccache-cache --title "ccache cache" \
+                --notes "Rolling ccache for the AcreetionPhone GSI build. Internal build cache; not a product release."
+            fi
+            gh release upload ccache-cache ccache.tar.zst.* --clobber
+            echo "ccache saved"
+          else
+            echo "no ccache content to save"
+          fi
+
+      - name: Publish base image (only if system.img exists)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          IMG=$(ls "$GITHUB_WORKSPACE"/tree/out/target/product/*/system.img 2>/dev/null | head -1)
+          tail -50 "$GITHUB_WORKSPACE/build.log" > build-tail.log || true
+          if [ -z "$IMG" ]; then
+            echo "No system.img this run -- ccache was saved; re-run build-gsi to resume warm."
+            exit 0
+          fi
+          cp "$IMG" "$GITHUB_WORKSPACE/system.img"
+          cd "$GITHUB_WORKSPACE"
+          sha256sum system.img | tee SHA256SUMS.txt
+          ls -la system.img
+          zstd -10 -T0 system.img -o system.img.zst
+          rm system.img
+          if [ "$(stat -c%s system.img.zst)" -gt 1990000000 ]; then
+            split -b 1900M -d -a 3 system.img.zst system.img.zst.
+            rm system.img.zst
+            ASSETS="system.img.zst.*"
+          else
+            ASSETS="system.img.zst"
+          fi
+          TAG="gsi-base-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" $ASSETS SHA256SUMS.txt build-tail.log \
+            --title "AcreetionPhone GSI base (own source build) $TAG" \
+            --notes "BASE system image only: LineageOS 22.2 GSI target built from source by acreetionphone-build (product acreetion_gsi_arm64: Lineage GSI + Acreetion identity/bootanimation/removals at source level). NOT a finished AcreetionPhone release -- suite apps, full removals and defaults land in the assembly stage (acreetion-rom). NOT boot-tested. SHA256SUMS.txt carries the raw system.img hash."
+          echo "published $TAG"
