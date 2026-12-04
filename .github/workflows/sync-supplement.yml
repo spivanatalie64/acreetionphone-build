@@ -1,0 +1,191 @@
+name: sync-supplement
+
+# AcreetionPhone pipeline, source stage 1b: the tree SUPPLEMENT.
+#
+# Why this exists: the main tree cache (sync-tree.yml) carries the
+# slim v4 manifest. Its fourth slimming iteration removed the
+# device/Pixel/HAL projects a GSI never builds -- but Soong
+# analysis is global, and KEPT modules reference some of them:
+#   build run 21: hardware/lineage/interfaces/power-libperfmgr
+#     imports namespace hardware/google/pixel (project removed)
+#   build run 22: platform_testing's automotive_vsock_proxy
+#     depends on undefined module "cuttlefish_base"
+#     (device/google/cuttlefish, project removed)
+# Rather than re-syncing the whole tree (the full tree + .repo
+# does not fit a free runner's disk -- that is what forced the
+# slimming in the first place), this job syncs ONLY the removed
+# iteration-4 projects into a small supplement cache. The build
+# job restores it over the main tree, so the analysis graph sees
+# the genuine upstream projects again. Kernel prebuilts/tests and
+# device/sample stay removed: they are consumed by device builds
+# and docs, not by the Soong module graph, and they are the bulk.
+#
+# Output: release tree-supplement, supplement.tar.zst chunks in
+# the same format as the tree cache (stream_restore.py restores
+# it identically).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tree-supplement
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install repo tool + deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git curl python3 zstd jq > /dev/null
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.email "build@acreetionphone.local"
+          git config --global user.name "AcreetionPhone CI"
+          df -h
+
+      - name: Repo init (LineageOS 22.2, shallow, partial clone)
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/tree"
+          cd "$GITHUB_WORKSPACE/tree"
+          repo init -u https://github.com/LineageOS/android.git \
+            -b lineage-22.2 --depth=1 --no-clone-bundle --partial-clone
+          # Iterations 1-3 of the slim manifest ONLY (identical to
+          # sync-tree.yml minus the fourth block): those removals
+          # are analysis-proven. The fourth block is what this
+          # supplement exists to undo, selectively.
+          mkdir -p .repo/local_manifests
+          cat > .repo/local_manifests/acreetion-slim.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <remove-project name="platform/test/vts" />
+            <remove-project name="platform/test/vts-testcase/hal" />
+            <remove-project name="platform/test/vts-testcase/hal-trace" />
+            <remove-project name="platform/test/vts-testcase/kernel" />
+            <remove-project name="platform/test/vts-testcase/nbu" />
+            <remove-project name="platform/test/vts-testcase/performance" />
+            <remove-project name="platform/test/vts-testcase/security" />
+            <remove-project name="platform/test/vts-testcase/vndk" />
+            <remove-project name="platform/test/cts-root" />
+            <remove-project name="platform/test/suite_harness" />
+            <remove-project name="platform/tools/tradefederation" />
+            <remove-project name="platform/tools/tradefederation/contrib" />
+            <remove-project name="platform/tools/tradefederation/prebuilts" />
+            <remove-project name="platform/external/OpenCL-CTS" />
+            <remove-project name="platform/external/autotest" />
+            <remove-project name="platform/external/linux-kselftest" />
+            <remove-project name="LineageOS/android_external_robolectric" />
+          </manifest>
+          EOF
+          # The restore set: every iteration-4 removal except the
+          # kernel prebuilts/tests and device/sample (see header).
+          cat > "$GITHUB_WORKSPACE/restore-set.txt" <<'EOF'
+          device/google/cuttlefish_prebuilts
+          device/google/cuttlefish
+          device/google/cuttlefish_vmm
+          device/google/trout
+          device/google_car
+          LineageOS/android_device_google_atv
+          LineageOS/android_device_google_contexthub
+          device/generic/car
+          device/generic/x86
+          device/generic/x86_64
+          device/generic/armv7-a-neon
+          LineageOS/android_device_generic_goldfish
+          device/generic/goldfish-opengl
+          device/generic/art
+          device/generic/trusty
+          LineageOS/android_device_lineage_atv
+          LineageOS/android_device_lineage_car
+          platform/hardware/google/gfxstream
+          platform/hardware/google/aemu
+          LineageOS/android_hardware_google_camera
+          LineageOS/android_hardware_google_gchips
+          LineageOS/android_hardware_google_graphics_common
+          platform/hardware/google/graphics/gs101
+          platform/hardware/google/graphics/gs201
+          platform/hardware/google/graphics/zuma
+          platform/hardware/google/graphics/zumapro
+          LineageOS/android_hardware_google_pixel
+          LineageOS/android_hardware_google_pixel-sepolicy
+          EOF
+          # Generate the inverse manifest: remove every project in
+          # the effective manifest that is NOT in the restore set.
+          # `repo list` prints "path : name" for the resolved
+          # manifest (local manifests already applied).
+          repo list | awk -F' : ' '{print $2}' | sort -u > "$GITHUB_WORKSPACE/all-projects.txt"
+          wc -l "$GITHUB_WORKSPACE/all-projects.txt"
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<manifest>'
+            while read -r name; do
+              grep -qx "$name" "$GITHUB_WORKSPACE/restore-set.txt" && continue
+              printf '  <remove-project name="%s" />\n' "$name"
+            done < "$GITHUB_WORKSPACE/all-projects.txt"
+            echo '</manifest>'
+          } > .repo/local_manifests/zz-supplement.xml
+          grep -c remove-project .repo/local_manifests/zz-supplement.xml
+          # Sanity: every restore-set project must be in the
+          # effective manifest, or the supplement silently misses
+          # it -- fail here, not in a build run.
+          missing=0
+          while read -r name; do
+            grep -qx "$name" "$GITHUB_WORKSPACE/all-projects.txt" || {
+              echo "restore-set project NOT in manifest: $name" >&2; missing=1; }
+          done < "$GITHUB_WORKSPACE/restore-set.txt"
+          [ "$missing" = 0 ] || exit 1
+          echo "restore set verified against the manifest"
+
+      - name: Repo sync (restore set only)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          repo sync -c -j"$(nproc)" --no-clone-bundle --no-tags \
+            --optimized-fetch --prune --force-sync
+          echo "=== supplement tree ==="
+          du -sh . ; du -sh .repo
+          du -sh device/google/cuttlefish hardware/google/pixel \
+            device/google/cuttlefish_prebuilts 2>/dev/null
+          df -h
+
+      - name: Sentinels (the projects runs 21/22 proved are needed)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          for f in hardware/google/pixel/Android.bp \
+                   device/google/cuttlefish; do
+            if [ -e "$f" ]; then echo "sentinel OK: $f"; else
+              echo "sentinel MISSING: $f" >&2; exit 1; fi
+          done
+          grep -rl 'cuttlefish_base' device/google/cuttlefish --include=Android.bp | head -3 || true
+
+      - name: Pack supplement (no .repo) and stream it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view tree-supplement >/dev/null 2>&1; then
+            for a in $(gh release view tree-supplement --json assets -q '.assets[].name'); do
+              gh release delete-asset tree-supplement "$a" -y || true
+            done
+          else
+            gh release create tree-supplement --title "LineageOS 22.2 tree supplement (iteration-4 projects)" \
+              --notes "The device/Pixel/HAL projects the slim v4 tree cache omits, synced separately because Soong's global analysis references them (build runs 21/22). Restored over the tree cache by build-gsi. Internal build cache; not a product release."
+          fi
+          cd "$GITHUB_WORKSPACE/tree"
+          rm -rf .repo
+          df -h
+          tar -cf - . | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+            spivanatalie64/acreetionphone-build tree-supplement supplement.tar.zst
+          df -h
