@@ -217,14 +217,15 @@ jobs:
           # "is mounted" -- that was the whole swap mystery).
           # soong_build analysis peaks above the 16 GB RAM
           # (heartbeat-measured), so this headroom is load-bearing.
-          # 24 GB since run 28: run 27 filled 16 GB of swapfile2
-          # plus the image swap (19,443/19,455 MB) AND the RAM,
-          # and the box died of total commit exhaustion mid-
-          # analysis. Disk math: ~17.5 GB free after restores,
-          # +8 GB more swap leaves ~9.5 GB; analysis itself only
-          # wrote ~2 GB in run 27. If ninja starts, the save
-          # step still banks out/ on an ENOSPC step failure.
-          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=24576 status=none
+          # 24 GB in run 28 got analysis THROUGH (with the GC
+          # caps) -- and then disk became the binding constraint
+          # (2,082 MB free at step end; out/ had grown ~7 GB).
+          # 8 GB from run 29: analysis is now CACHED in the
+          # restored out/ (run 28 invocations 2/3 re-checked in
+          # ~85 s with swap nearly empty), so the swap only has
+          # to cover ninja-phase spikes, and the freed 16 GB is
+          # room for ninja objects, which is what runs now.
+          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192 status=none
           echo "dd rc=$?"
           sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2; echo "mkswap rc=$?"
@@ -240,7 +241,11 @@ jobs:
           # No `set -u` here: build/envsetup.sh is not nounset-safe
           # ("line 21: TOP: unbound variable", run 47298808578).
           cd "$GITHUB_WORKSPACE/tree"
-          export USE_CCACHE=1
+          # ccache OFF from run 29: out/ persistence is the
+          # resume mechanism (ninja picks up where it stopped);
+          # ccache's on-disk growth (8G cap) competes with ninja
+          # objects on a disk that ended run 28 with 2 GB free.
+          export USE_CCACHE=0
           export CCACHE_EXEC="$(which ccache)"
           export CCACHE_DIR="$HOME/.ccache"
           # Cap the Go runtime's heap for soong_build (analysis of a
