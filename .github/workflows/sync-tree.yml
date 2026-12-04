@@ -50,13 +50,21 @@ jobs:
           git config --global user.email "build@acreetionphone.local"
           git config --global user.name "AcreetionPhone CI"
 
-      - name: Repo init (LineageOS 22.2, shallow)
+      - name: Repo init (LineageOS 22.2, shallow, partial clone, slim groups)
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/tree"
           cd "$GITHUB_WORKSPACE/tree"
+          # Disk engineering (run 47273991870 died with Errno 28 during
+          # checkout on the ~103 GB workspace volume):
+          # - --partial-clone: .repo holds trees/commits only; blobs
+          #   are fetched on demand at checkout. Shrinks .repo from
+          #   tens of GB to a fraction of that.
+          # - -g exclusions: test/cts/vts/tradefed/mips project groups
+          #   are not needed to build a system image.
           repo init -u https://github.com/LineageOS/android.git \
-            -b lineage-22.2 --depth=1 --no-clone-bundle
+            -b lineage-22.2 --depth=1 --no-clone-bundle --partial-clone \
+            -g default,-test,-cts,-vts,-tradefed,-mips
 
       - name: Repo sync (current branch only, shallow)
         run: |
