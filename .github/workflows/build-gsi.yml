@@ -75,6 +75,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/dl"
           sha256sum -c TREE-CHUNKS.sha256
           cat tree.tar.zst.* | tar --zstd -xf - -C "$GITHUB_WORKSPACE/tree"
+          rm -rf "$GITHUB_WORKSPACE/dl"
           cd "$GITHUB_WORKSPACE/tree"
           du -sh .
           df -h
@@ -113,7 +114,7 @@ jobs:
           export USE_CCACHE=1
           export CCACHE_EXEC="$(which ccache)"
           export CCACHE_DIR="$HOME/.ccache"
-          ccache -M 20G
+          ccache -M 12G
           ccache -o compression=true
           ccache -z
           source build/envsetup.sh
