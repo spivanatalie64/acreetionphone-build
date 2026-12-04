@@ -109,10 +109,14 @@ jobs:
           mkdir -p "$HOME/.ccache"
           if gh release view ccache-cache >/dev/null 2>&1; then
             mkdir -p "$GITHUB_WORKSPACE/ccdl"
-            gh release download ccache-cache -D "$GITHUB_WORKSPACE/ccdl" -p 'ccache.tar.zst.*' || true
-            if ls "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* >/dev/null 2>&1; then
-              cat "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.* | zstd -d -q -c | tar -xf - -C "$HOME/.ccache"
+            gh release download ccache-cache -D "$GITHUB_WORKSPACE/ccdl" \
+              -p 'ccache.tar.zst.*' -p 'ccache.tar.zst-CHUNKS.sha256' || true
+            if ls "$GITHUB_WORKSPACE/ccdl"/ccache.tar.zst.[0-9]* >/dev/null 2>&1; then
+              cd "$GITHUB_WORKSPACE/ccdl"
+              if [ -f ccache.tar.zst-CHUNKS.sha256 ]; then sha256sum -c ccache.tar.zst-CHUNKS.sha256; fi
+              cat ccache.tar.zst.[0-9]* | zstd -d -q -c | tar -xf - -C "$HOME"
               echo "ccache restored:"; du -sh "$HOME/.ccache"
+              cd "$GITHUB_WORKSPACE"
             fi
             rm -rf "$GITHUB_WORKSPACE/ccdl"
           else
@@ -156,13 +160,6 @@ jobs:
         run: |
           set -uo pipefail
           if [ -d "$HOME/.ccache" ] && [ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]; then
-            cd "$HOME"
-            # Via the zstd binary: `tar --zstd -10` archives nothing
-            # (same GNU tar level-flag trap as the tree pack).
-            tar -cf - .ccache | zstd -6 -T0 -q -o "$GITHUB_WORKSPACE/ccache.tar.zst"
-            cd "$GITHUB_WORKSPACE"
-            split -b 1900M -d -a 3 ccache.tar.zst ccache.tar.zst.
-            rm ccache.tar.zst
             if gh release view ccache-cache >/dev/null 2>&1; then
               for a in $(gh release view ccache-cache --json assets -q '.assets[].name'); do
                 gh release delete-asset ccache-cache "$a" -y || true
@@ -171,7 +168,12 @@ jobs:
               gh release create ccache-cache --title "ccache cache" \
                 --notes "Rolling ccache for the AcreetionPhone GSI build. Internal build cache; not a product release."
             fi
-            gh release upload ccache-cache ccache.tar.zst.* --clobber
+            # Streamed upload (peak extra disk = one chunk): a
+            # tar-to-file + split peaks at ~2x the archive, which
+            # the build disk cannot spare next to out/.
+            cd "$HOME"
+            tar -cf - .ccache | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+              spivanatalie64/acreetionphone-build ccache-cache ccache.tar.zst
             echo "ccache saved"
           else
             echo "no ccache content to save"
