@@ -119,12 +119,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/dl" "$GITHUB_WORKSPACE/tree"
-          for attempt in 1 2 3; do
-            gh release download tree-cache -D "$GITHUB_WORKSPACE/dl" \
-              -p 'tree.tar.zst.*' -p 'tree.tar.zst-CHUNKS.sha256' && break
-            echo "tree download attempt $attempt failed; retrying"
-            sleep 20
-          done
+          gh release download tree-cache -D "$GITHUB_WORKSPACE/dl" \
+            -p 'tree.tar.zst.*' -p 'tree.tar.zst-CHUNKS.sha256'
           cd "$GITHUB_WORKSPACE/dl"
           sha256sum -c tree.tar.zst-CHUNKS.sha256
           cat tree.tar.zst.[0-9]* | zstd -d -q -c | tar -xf - -C "$GITHUB_WORKSPACE/tree"
@@ -152,12 +148,8 @@ jobs:
           # exactly where the dead run stopped.
           if gh release view out-cache >/dev/null 2>&1; then
             mkdir -p "$GITHUB_WORKSPACE/odl"
-            for attempt in 1 2 3; do
-              gh release download out-cache -D "$GITHUB_WORKSPACE/odl" \
-                -p 'out.tar.zst.*' -p 'out.tar.zst-CHUNKS.sha256' && break
-              echo "out download attempt $attempt failed; retrying"
-              sleep 20
-            done
+            gh release download out-cache -D "$GITHUB_WORKSPACE/odl" \
+              -p 'out.tar.zst.*' -p 'out.tar.zst-CHUNKS.sha256'
             if ls "$GITHUB_WORKSPACE/odl"/out.tar.zst.[0-9]* >/dev/null 2>&1; then
               cd "$GITHUB_WORKSPACE/odl"
               if [ -f out.tar.zst-CHUNKS.sha256 ]; then sha256sum -c out.tar.zst-CHUNKS.sha256; fi
