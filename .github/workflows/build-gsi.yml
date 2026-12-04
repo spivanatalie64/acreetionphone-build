@@ -90,12 +90,13 @@ jobs:
           sha256sum -c tree.tar.zst-CHUNKS.sha256
           cat tree.tar.zst.[0-9]* | zstd -d -q -c | tar -xf - -C "$GITHUB_WORKSPACE/tree"
           rm -rf "$GITHUB_WORKSPACE/dl"
-          # Build-job-only pruning (the cached tree keeps everything):
-          # these prebuilts are not needed to compile a system image
-          # and their ~8.5 GB is out/ headroom on the 150 GB disk.
-          rm -rf "$GITHUB_WORKSPACE/tree/prebuilts/abi-dumps" \
-                 "$GITHUB_WORKSPACE/tree/prebuilts/android-emulator" \
-                 "$GITHUB_WORKSPACE/tree/prebuilts/remoteexecution-client"
+          # NO build-job pruning of the restored tree: the first
+          # prune list (abi-dumps, android-emulator,
+          # remoteexecution-client) broke Soong's global analysis --
+          # prebuilts/abi-dumps defines vndk_abi_dump_zip, which
+          # test/vts-testcase references (build run 47327265366).
+          # The tree stays whole; disk headroom comes from the
+          # purge + streamed ccache save instead.
           df -h
           cd "$GITHUB_WORKSPACE/tree"
           du -sh .
