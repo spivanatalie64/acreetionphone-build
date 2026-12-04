@@ -137,6 +137,10 @@ jobs:
           runner: $(uname -a)
           EOF
           gh release upload tree-cache "$GITHUB_WORKSPACE/TREE-INFO.txt" --clobber
-          tar --zstd -10 -cf - . | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+          # NOTE: `tar --zstd -10` is invalid (GNU tar rejects the
+          # level flag there and archives nothing -- that is what
+          # killed the first successful sync's pack, run
+          # 47281794051). Compress through the zstd binary instead.
+          tar -cf - . | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
             spivanatalie64/acreetionphone-build tree-cache tree.tar.zst
           df -h
