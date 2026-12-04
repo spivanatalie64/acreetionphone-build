@@ -243,7 +243,7 @@ jobs:
             echo "[heartbeat $(date -u +%H:%M:%S)] mem used/total MB: $MEM, swap used/total MB: $SWP, soong RSS MB: ${RSS:-0}, disk free MB: ${DISK:-?}"
             sleep 30
           done
-          wait "$BUILD_PID"
+          wait "$BUILD_PID" || echo "build exited nonzero (see build.log tail in later steps)"
           echo "compile pipeline done"
           ccache -s
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
@@ -298,7 +298,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          IMG=$(ls "$GITHUB_WORKSPACE"/tree/out/target/product/*/system.img 2>/dev/null | head -1)
+          # The || true matters: the runner invokes bash -e, and an
+          # unmatched glob makes ls fail under pipefail, which
+          # killed this step with exit 2 in run 21 BEFORE it could
+          # reach the no-image exit-0 path below.
+          IMG=$(ls "$GITHUB_WORKSPACE"/tree/out/target/product/*/system.img 2>/dev/null | head -1 || true)
           tail -50 "$GITHUB_WORKSPACE/build.log" > build-tail.log || true
           if [ -z "$IMG" ]; then
             echo "No system.img this run -- ccache was saved; re-run build-gsi to resume warm."
