@@ -189,6 +189,10 @@ jobs:
               print("ERROR: suspiciously few effective projects -- manifest resolution failed", file=sys.stderr)
               sys.exit(1)
           open(os.environ["GITHUB_WORKSPACE"] + "/all-projects.txt", "w").write("\n".join(eff) + "\n")
+          print("kernel/prebuilt projects in the effective manifest:")
+          for n in eff:
+              if "kernel" in n or "prebuilt" in n:
+                  print("  " + n)
           PYEOF
           wc -l "$GITHUB_WORKSPACE/all-projects.txt"
           {
