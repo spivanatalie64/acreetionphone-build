@@ -1,0 +1,36 @@
+name: diagnose
+
+# One-off runner storage diagnostic: where do the bytes on a public
+# GitHub runner actually live, and how much can a manual purge free
+# on the ROOT filesystem (the maximize-build-space LVM only gives
+# ~103 GB on the workspace volume, which a Lineage sync exceeds).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Layout before purge
+        run: |
+          lsblk
+          echo ===; df -h
+          echo ===; sudo du -x -h --max-depth=1 /usr/local /usr/share /opt 2>/dev/null | sort -rh | head -30
+          echo ===; du -sh /home/runner 2>/dev/null; sudo du -sh /var/lib/docker 2>/dev/null || true
+          echo ===; mount | grep -E " / | /home" || true
+
+      - name: Manual purge of root tooling
+        run: |
+          set -uo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache /usr/local/share/powershell /usr/share/swift \
+            /opt/az /opt/microsoft /usr/local/lib/node* /opt/google || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          sudo apt-get clean || true
+          echo ===; df -h
+          echo ===; sudo du -x -h --max-depth=1 / 2>/dev/null | sort -rh | head -15
