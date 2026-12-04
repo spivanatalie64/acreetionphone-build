@@ -28,6 +28,23 @@ TARGET_BOOT_ANIMATION_RES := 1080
 PRODUCT_COPY_FILES += \
     vendor/acreetion/bootanimation/bootanimation.zip:$(TARGET_COPY_OUT_SYSTEM)/media/bootanimation.zip
 
+# --- APN config: keep ONLY the Soong-installed copy ---
+# Build run 28 (2026-12-04) died in ckati, verbatim:
+#   build/make/core/Makefile:161: error: overriding commands for
+#   target `out/target/product/generic_arm64/system/product/etc/
+#   apns-conf.xml', previously defined at
+#   out/soong/installs-acreetion_gsi_arm64.mk
+# The inherited product chain installs the APN config TWICE at
+# the same path: as the Soong module "apns-full-conf.xml"
+# (device/sample; the GSI product's own android_gsi package
+# depends on it) and as a PRODUCT_COPY_FILES entry from an
+# inherited makefile. Kati treats the duplicate rule as a hard
+# error. Drop the Make-side copy here -- this file is inherited
+# last, so the filter sees the complete list -- and keep the
+# Soong-installed AOSP full APN database. Same destination,
+# one definition.
+PRODUCT_COPY_FILES := $(filter-out %apns-conf.xml:%,$(PRODUCT_COPY_FILES))
+
 # --- Removals that exist as modules in the Lineage tree ---
 # (PRODUCT_PACKAGES_REMOVE of a package the product never included
 # is a no-op, so this list is safe on the GSI product; the fuller
