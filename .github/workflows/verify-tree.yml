@@ -1,0 +1,42 @@
+name: verify-tree
+
+# Diagnostic: is the tree-cache tarball itself sound? Downloads the
+# chunks, verifies hashes, then streams a full tar LISTING (no
+# extraction) with progress -- separating download problems from
+# extraction problems after two build runs hung in the restore step
+# on the v4 cache (sync run 47361382862).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download chunks (timed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          time gh release download tree-cache -D dl \
+            -p 'tree.tar.zst.*' -p 'tree.tar.zst-CHUNKS.sha256'
+          ls -la dl
+
+      - name: Verify chunk hashes
+        run: |
+          set -euo pipefail
+          cd dl && time sha256sum -c tree.tar.zst-CHUNKS.sha256
+
+      - name: Stream list the tarball (timed, progress every 200k entries)
+        run: |
+          set -euo pipefail
+          cd dl
+          time (cat tree.tar.zst.[0-9]* | zstd -d -q -c | tar -tf - | awk 'NR % 200000 == 0 {print NR" entries so far"; fflush()} END {print "TOTAL entries: "NR}')
+          echo "listing complete"
