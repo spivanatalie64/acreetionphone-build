@@ -1,0 +1,113 @@
+name: sync-tree
+
+# AcreetionPhone pipeline, source stage 1: sync the LineageOS 22.2
+# tree ONCE, shallow, and persist it as split release assets so the
+# build job never pays the sync cost (or the disk churn) again.
+# The tree tarball excludes .repo (the build does not need it).
+# Re-run manually when the base should move to a newer 22.2 state;
+# every re-run replaces the tree-cache release assets.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tree-cache
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 1024
+          swap-size-mb: 4096
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+
+      - name: Disk before sync
+        run: df -h; free -h
+
+      - name: Install repo tool + deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git curl python3 zstd jq > /dev/null
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.email "build@acreetionphone.local"
+          git config --global user.name "AcreetionPhone CI"
+
+      - name: Repo init (LineageOS 22.2, shallow)
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/tree"
+          cd "$GITHUB_WORKSPACE/tree"
+          repo init -u https://github.com/LineageOS/android.git \
+            -b lineage-22.2 --depth=1 --no-clone-bundle
+
+      - name: Repo sync (current branch only, shallow)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          repo sync -c -j"$(nproc)" --depth=1 --no-clone-bundle --no-tags \
+            --optimized-fetch --prune --force-sync || \
+          repo sync -c -j4 --depth=1 --no-clone-bundle --no-tags \
+            --optimized-fetch --prune --force-sync
+          echo "=== sync done ==="
+          du -sh . .repo 2>/dev/null || true
+          df -h
+
+      - name: Tree diagnostics (GSI product location)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          grep -rl 'lineage_gsi_arm64' --include=AndroidProducts.mk vendor device | head
+          ls vendor/lineage/build/target/product/ | head -40
+
+      - name: Pack tree (no .repo) into split chunks
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/tree"
+          tar --exclude='./.repo' --zstd -10 -cf "$GITHUB_WORKSPACE/tree.tar.zst" .
+          cd "$GITHUB_WORKSPACE"
+          ls -la tree.tar.zst
+          split -b 1900M -d -a 3 tree.tar.zst tree.tar.zst.
+          rm tree.tar.zst
+          sha256sum tree.tar.zst.* > TREE-CHUNKS.sha256
+          cat > TREE-INFO.txt <<EOF
+          branch: lineage-22.2
+          synced: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+          runner: $(uname -a)
+          EOF
+          df -h
+
+      - name: Publish tree-cache release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          if gh release view tree-cache >/dev/null 2>&1; then
+            # replace the previous generation of chunks
+            for a in $(gh release view tree-cache --json assets -q '.assets[].name'); do
+              gh release delete-asset tree-cache "$a" -y || true
+            done
+          else
+            gh release create tree-cache --title "LineageOS 22.2 tree cache" \
+              --notes "Shallow-synced LineageOS 22.2 source tree (no .repo), split zstd tarball. Internal build cache for acreetionphone-build; not a product release."
+          fi
+          gh release upload tree-cache TREE-INFO.txt TREE-CHUNKS.sha256 tree.tar.zst.* --clobber
+          gh release view tree-cache --json assets -q '.assets[].name'
