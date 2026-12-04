@@ -140,17 +140,20 @@ jobs:
           platform/external/autotest
           platform/external/linux-kselftest
           device/sample
-          LineageOS/android_kernel_prebuilts_5.10_arm64
-          LineageOS/android_kernel_prebuilts_5.10_x86_64
-          LineageOS/android_kernel_prebuilts_5.15_arm64
-          LineageOS/android_kernel_prebuilts_5.15_x86_64
-          LineageOS/android_kernel_prebuilts_6.1_arm64
-          LineageOS/android_kernel_prebuilts_6.1_x86_64
-          LineageOS/android_kernel_prebuilts_6.6_arm64
-          LineageOS/android_kernel_prebuilts_6.6_x86_64
-          LineageOS/android_kernel_prebuilts_mainline_arm64
-          LineageOS/android_kernel_prebuilts_mainline_x86_64
-          platform/kernel/tests
+          kernel/prebuilts/6.1/arm64
+          kernel/prebuilts/6.1/x86-64
+          kernel/prebuilts/6.6/arm64
+          kernel/prebuilts/6.6/x86-64
+          kernel/prebuilts/build-tools
+          kernel/prebuilts/common-modules/virtual-device/6.1/arm64
+          kernel/prebuilts/common-modules/virtual-device/6.1/x86-64
+          kernel/prebuilts/common-modules/virtual-device/6.6/arm64
+          kernel/prebuilts/common-modules/virtual-device/6.6/x86-64
+          kernel/prebuilts/common-modules/virtual-device/mainline/arm64
+          kernel/prebuilts/common-modules/virtual-device/mainline/x86-64
+          kernel/prebuilts/mainline/arm64
+          kernel/prebuilts/mainline/x86-64
+          kernel/tests
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
