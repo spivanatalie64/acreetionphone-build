@@ -18,6 +18,15 @@ name: sync-supplement
 #     tradefederation projects that slim iteration 3 removed
 #     (CTS, which stays, runs ON tradefed; the removal was never
 #     viable, it was only ever masked by the RAM deaths).
+#   build run 24: tradefed batch gone; the next batch named
+#     only Robolectric modules (android_external_robolectric,
+#     also iterations 1-3). Conclusion, now empirical: Soong's
+#     graph is global and EVERY slim removal that defines
+#     library modules is referenced by something kept. The
+#     restore set therefore covers ALL slim removals except
+#     kernel prebuilts/tests and device/sample (no Soong
+#     modules). The slimming survives only as a download-size
+#     split (main cache + supplement), not as a smaller graph.
 # Rather than re-syncing the whole tree (the full tree + .repo
 # does not fit a free runner's disk -- that is what forced the
 # slimming in the first place), this job syncs ONLY the removed
@@ -114,6 +123,18 @@ jobs:
           platform/tools/tradefederation/prebuilts
           platform/test/suite_harness
           platform/test/cts-root
+          LineageOS/android_external_robolectric
+          platform/test/vts
+          platform/test/vts-testcase/hal
+          platform/test/vts-testcase/hal-trace
+          platform/test/vts-testcase/kernel
+          platform/test/vts-testcase/nbu
+          platform/test/vts-testcase/performance
+          platform/test/vts-testcase/security
+          platform/test/vts-testcase/vndk
+          platform/external/OpenCL-CTS
+          platform/external/autotest
+          platform/external/linux-kselftest
           EOF
           # Generate the inverse manifest: remove every project in
           # the effective manifest that is NOT in the restore set.
