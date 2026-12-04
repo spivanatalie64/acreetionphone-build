@@ -62,9 +62,12 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/tree"
-          repo sync -c -j"$(nproc)" --depth=1 --no-clone-bundle --no-tags \
+          # NOTE: no --depth on sync -- the current repo tool rejects it
+          # ("main.py: error: no such option: --depth", run 47273504963).
+          # Shallowness comes from repo init --depth=1 above.
+          repo sync -c -j"$(nproc)" --no-clone-bundle --no-tags \
             --optimized-fetch --prune --force-sync || \
-          repo sync -c -j4 --depth=1 --no-clone-bundle --no-tags \
+          repo sync -c -j4 --no-clone-bundle --no-tags \
             --optimized-fetch --prune --force-sync
           echo "=== sync done ==="
           du -sh . .repo 2>/dev/null || true
@@ -81,7 +84,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/tree"
-          tar --exclude='./.repo' --zstd -10 -cf "$GITHUB_WORKSPACE/tree.tar.zst" .
+          # The build does not need .repo, and its objects would eat
+          # the disk the tarball needs (workspace volume is ~103 GB).
+          rm -rf .repo
+          df -h
+          tar --zstd -10 -cf "$GITHUB_WORKSPACE/tree.tar.zst" .
           cd "$GITHUB_WORKSPACE"
           ls -la tree.tar.zst
           split -b 1900M -d -a 3 tree.tar.zst tree.tar.zst.
