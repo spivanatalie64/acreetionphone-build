@@ -119,8 +119,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/dl" "$GITHUB_WORKSPACE/tree"
-          gh release download tree-cache -D "$GITHUB_WORKSPACE/dl" \
-            -p 'tree.tar.zst.*' -p 'tree.tar.zst-CHUNKS.sha256'
+          for attempt in 1 2 3; do
+            gh release download tree-cache -D "$GITHUB_WORKSPACE/dl" \
+              -p 'tree.tar.zst.*' -p 'tree.tar.zst-CHUNKS.sha256' && break
+            echo "tree download attempt $attempt failed; retrying"
+            sleep 20
+          done
           cd "$GITHUB_WORKSPACE/dl"
           sha256sum -c tree.tar.zst-CHUNKS.sha256
           cat tree.tar.zst.[0-9]* | zstd -d -q -c | tar -xf - -C "$GITHUB_WORKSPACE/tree"
@@ -135,6 +139,36 @@ jobs:
           df -h
           cd "$GITHUB_WORKSPACE/tree"
           du -sh .
+          df -h
+
+      - name: Restore out/ (if a previous run saved one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          # out/ is persisted across runs (see the save step):
+          # runners die often enough under this load that a build
+          # must be able to RESUME, not restart. Ninja picks up
+          # exactly where the dead run stopped.
+          if gh release view out-cache >/dev/null 2>&1; then
+            mkdir -p "$GITHUB_WORKSPACE/odl"
+            for attempt in 1 2 3; do
+              gh release download out-cache -D "$GITHUB_WORKSPACE/odl" \
+                -p 'out.tar.zst.*' -p 'out.tar.zst-CHUNKS.sha256' && break
+              echo "out download attempt $attempt failed; retrying"
+              sleep 20
+            done
+            if ls "$GITHUB_WORKSPACE/odl"/out.tar.zst.[0-9]* >/dev/null 2>&1; then
+              cd "$GITHUB_WORKSPACE/odl"
+              if [ -f out.tar.zst-CHUNKS.sha256 ]; then sha256sum -c out.tar.zst-CHUNKS.sha256; fi
+              cat out.tar.zst.[0-9]* | zstd -d -q -c | tar -xf - -C "$GITHUB_WORKSPACE/tree"
+              echo "out restored:"; du -sh "$GITHUB_WORKSPACE/tree/out" || true
+              cd "$GITHUB_WORKSPACE"
+            fi
+            rm -rf "$GITHUB_WORKSPACE/odl"
+          else
+            echo "no out-cache release yet (cold build)"
+          fi
           df -h
 
       - name: Restore ccache (if a previous run saved one)
@@ -208,12 +242,29 @@ jobs:
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
           df -h; free -h
 
-      - name: Save ccache for the next run
+      - name: Save ccache + out/ for the next run
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
+          if [ -d "$GITHUB_WORKSPACE/tree/out" ] && [ -n "$(ls -A "$GITHUB_WORKSPACE/tree/out" 2>/dev/null)" ]; then
+            if gh release view out-cache >/dev/null 2>&1; then
+              for a in $(gh release view out-cache --json assets -q '.assets[].name'); do
+                gh release delete-asset out-cache "$a" -y || true
+              done
+            else
+              gh release create out-cache --title "out/ resume cache" \
+                --notes "Rolling out/ snapshot so the GSI build resumes across runner deaths. Internal build cache; not a product release."
+            fi
+            cd "$GITHUB_WORKSPACE/tree"
+            tar -cf - out | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+              spivanatalie64/acreetionphone-build out-cache out.tar.zst
+            cd "$GITHUB_WORKSPACE"
+            echo "out saved"
+          else
+            echo "no out/ content to save"
+          fi
           if [ -d "$HOME/.ccache" ] && [ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]; then
             if gh release view ccache-cache >/dev/null 2>&1; then
               for a in $(gh release view ccache-cache --json assets -q '.assets[].name'); do
