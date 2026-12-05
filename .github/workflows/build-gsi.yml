@@ -243,6 +243,18 @@ jobs:
           # failed instantly and silently. Step-level env fixes
           # that whole class.
           GH_TOKEN: ${{ github.token }}
+          # What Lineage's own envsetup exports when lunching
+          # lineage_gsi_arm64 (vendor/lineage/build/envsetup.sh:
+          # LINEAGE_BUILD = combo minus the lineage_ prefix).
+          # Our lunch target is acreetion_*, so it was never
+          # set -- and device/generic/common/gsi_product.mk
+          # guards its AOSP apns-conf.xml PRODUCT_COPY_FILES
+          # entry with ifeq ($(LINEAGE_BUILD),). Without it,
+          # that copy collides with Lineage's vendor/apn Soong
+          # install of the same path and ckati hard-errors
+          # (runs 28-33). Setting it is the upstream switch,
+          # not a workaround.
+          LINEAGE_BUILD: gsi_arm64
         run: |
           set -o pipefail
           # No `set -u` here: build/envsetup.sh is not nounset-safe
