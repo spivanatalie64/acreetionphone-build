@@ -243,18 +243,6 @@ jobs:
           # failed instantly and silently. Step-level env fixes
           # that whole class.
           GH_TOKEN: ${{ github.token }}
-          # What Lineage's own envsetup exports when lunching
-          # lineage_gsi_arm64 (vendor/lineage/build/envsetup.sh:
-          # LINEAGE_BUILD = combo minus the lineage_ prefix).
-          # Our lunch target is acreetion_*, so it was never
-          # set -- and device/generic/common/gsi_product.mk
-          # guards its AOSP apns-conf.xml PRODUCT_COPY_FILES
-          # entry with ifeq ($(LINEAGE_BUILD),). Without it,
-          # that copy collides with Lineage's vendor/apn Soong
-          # install of the same path and ckati hard-errors
-          # (runs 28-33). Setting it is the upstream switch,
-          # not a workaround.
-          LINEAGE_BUILD: gsi_arm64
         run: |
           set -o pipefail
           # No `set -u` here: build/envsetup.sh is not nounset-safe
@@ -285,6 +273,20 @@ jobs:
           ccache -z
           source build/envsetup.sh
           lunch acreetion_gsi_arm64-bp1a-userdebug
+          # LINEAGE_BUILD must be set AFTER lunch: Lineage's
+          # check_product() (vendor/lineage/build/envsetup.sh,
+          # called by lunch) exports LINEAGE_BUILD=<combo minus
+          # the lineage_ prefix>, and EMPTY for non-lineage
+          # combos -- it cleared a step-env export in run 34.
+          # device/generic/common/gsi_product.mk guards its
+          # AOSP apns-conf.xml PRODUCT_COPY_FILES entry with
+          # ifeq ($(LINEAGE_BUILD),); with the var empty, that
+          # copy collided with Lineage's vendor/apn Soong
+          # install of the same path and ckati hard-errored
+          # (runs 28-34). gsi_arm64 is the value Lineage's own
+          # lunch of lineage_gsi_arm64 would leave here.
+          export LINEAGE_BUILD=gsi_arm64
+          echo "LINEAGE_BUILD=$LINEAGE_BUILD"
           # Protect the runner agent from the OOM killer (run 28):
           # run 27 died when total commit (RAM + all swap) hit
           # the ceiling and the AGENT took the shutdown signal
