@@ -43,7 +43,12 @@ PRODUCT_COPY_FILES += \
 # last, so the filter sees the complete list -- and keep the
 # Soong-installed AOSP full APN database. Same destination,
 # one definition.
-PRODUCT_COPY_FILES := $(filter-out %apns-conf.xml:%,$(PRODUCT_COPY_FILES))
+# (First attempt, run 29-32, used pattern %apns-conf.xml:% --
+# which never matches: the source file is apns-FULL-conf.xml,
+# so the literal "apns-conf.xml:" appears nowhere. The patterns
+# below match the destination tail and the source name; both
+# forms verified against a local make harness.)
+PRODUCT_COPY_FILES := $(filter-out %apns-conf.xml %apns-full-conf.xml:%,$(PRODUCT_COPY_FILES))
 
 # --- Removals that exist as modules in the Lineage tree ---
 # (PRODUCT_PACKAGES_REMOVE of a package the product never included
