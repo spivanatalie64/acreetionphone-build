@@ -236,6 +236,13 @@ jobs:
       - name: Build systemimage (soft budget; ccache saved either way)
         id: compile
         continue-on-error: true
+        env:
+          # The in-step banker and telemetry loops call gh; in
+          # runs 29/30 they had NO token in this step (the save
+          # step declares its own), so every banker upload
+          # failed instantly and silently. Step-level env fixes
+          # that whole class.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           # No `set -u` here: build/envsetup.sh is not nounset-safe
@@ -295,21 +302,42 @@ jobs:
               sleep 30
             done ) &
           HB_PID=$!
-          # Periodic banker (run 30): run 29 compiled ninja for
-          # ~51 minutes, then the agent died with no log upload
-          # and NO save -- the whole run's progress was lost
-          # because banking only happened at step end. Every
-          # 30 min, snapshot out/ to the out-cache release so an
-          # agent death costs at most ~30 min of compile. The
+          # Telemetry (run 31): runs 29 AND 30 both died
+          # agent-first at ~52 min into ninja with no log
+          # uploaded, so the killer (disk? memory?) was never
+          # observed. This loop ships a tiny status file OFF
+          # the box every 60 s to a dedicated release: if the
+          # agent dies, the resource curves survive to the
+          # minute. It also creates the telemetry release.
+          gh release view telemetry >/dev/null 2>&1 || \
+            gh release create telemetry --title "build telemetry" \
+              --notes "Per-minute resource status from the running GSI build. Internal diagnostics; not a product release." || true
+          ( while :; do
+              {
+                echo "t=$(date -u +%FT%TZ) run=${GITHUB_RUN_NUMBER:-?}"
+                echo "df_free_mb=$(df -m / | awk 'NR==2 {print $4}')"
+                free -m | awk 'NR==2 {print "mem_used_mb="$3" mem_total_mb="$2} NR==3 {print "swap_used_mb="$3" swap_total_mb="$2}'
+                echo "out_mb=$(timeout 15 du -sm out 2>/dev/null | cut -f1 || echo '?')"
+                echo "top_rss:"; ps -eo rss,comm --no-headers 2>/dev/null | sort -rn | head -5
+                echo "ninja_latest:"; grep -E '^\[ *[0-9]+%' "$GITHUB_WORKSPACE/build.log" 2>/dev/null | tail -1 || echo "(none yet)"
+              } > "$GITHUB_WORKSPACE/status.txt" 2>/dev/null
+              gh release upload telemetry "$GITHUB_WORKSPACE/status.txt" --clobber \
+                -R spivanatalie64/acreetionphone-build >/dev/null 2>&1 || true
+              sleep 60
+            done ) &
+          TEL_PID=$!
+          # Periodic banker: snapshot out/ to the out-cache
+          # release so an agent death costs bounded compile
+          # time. First at +10 min, then every 20 min. The
           # disk guard matters: a snapshot writes a temp chunk
           # (up to 1.9 GB) before uploading, so skip when free
-          # space is under 4 GB. chunk_upload writes the sums
+          # space is under 3 GB. chunk_upload writes the sums
           # file last, so a death mid-snapshot leaves the
           # previous complete snapshot restorable (sha-checked).
-          ( while :; do
-              sleep 1800
+          ( sleep 600
+            while :; do
               FREE=$(df -m / | awk 'NR==2 {print $4}')
-              if [ "${FREE:-0}" -gt 4096 ] && [ -d out ]; then
+              if [ "${FREE:-0}" -gt 3072 ] && [ -d out ]; then
                 echo "[banker $(date -u +%H:%M:%S)] snapshotting out/ (disk free ${FREE} MB)"
                 tar -cf - out | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
                   spivanatalie64/acreetionphone-build out-cache out.tar.zst \
@@ -317,6 +345,7 @@ jobs:
               else
                 echo "[banker $(date -u +%H:%M:%S)] skipped (disk free ${FREE:-?} MB)"
               fi
+              sleep 1200
             done ) &
           BANK_PID=$!
           # Up to 3 build invocations inside the budget: when an
@@ -336,6 +365,7 @@ jobs:
           done
           kill "$HB_PID" 2>/dev/null || true
           kill "$BANK_PID" 2>/dev/null || true
+          kill "$TEL_PID" 2>/dev/null || true
           echo "compile pipeline done"
           ccache -s
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
