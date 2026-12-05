@@ -64,7 +64,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /opt/hostedtoolcache /usr/local/share/powershell /usr/share/swift \
             /opt/az /opt/microsoft /opt/google /usr/local/.ghcup \
-            /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli || true
+            /usr/share/az_* /opt/pipx /usr/local/aws-cli /usr/local/aws-sam-cli \
+            /usr/local/lib /opt/conda || true
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           sudo apt-get clean || true
           df -h; free -h
@@ -227,6 +228,14 @@ jobs:
           # runs) this still yields the full 24 GB; as out/
           # grows across runs the swap shrinks instead of
           # eating the disk the ninja phase needs.
+          # Reclaim the image's own /swapfile (~3.5 GB, run 43):
+          # at fresh boot it holds ~nothing, so swapoff is
+          # quick; our /swapfile2 (created below) replaces it.
+          # In the late-build grind those 3.5 GB are ~20 min
+          # of extra ninja per run. Best-effort: if swapoff
+          # fails (pages in use), keep it and carry on.
+          sudo swapoff /swapfile 2>/dev/null && sudo rm -f /swapfile \
+            && echo "image /swapfile reclaimed" || echo "image /swapfile kept"
           FREE_MB=$(df -m / | awk 'NR==2 {print $4}')
           SWAP_MB=$(( FREE_MB - 8192 ))
           [ "$SWAP_MB" -gt 24576 ] && SWAP_MB=24576
@@ -355,7 +364,7 @@ jobs:
           # space is under 3 GB. chunk_upload writes the sums
           # file last, so a death mid-snapshot leaves the
           # previous complete snapshot restorable (sha-checked).
-          ( sleep 600
+          ( sleep 360
             while :; do
               FREE=$(df -m / | awk 'NR==2 {print $4}')
               if [ "${FREE:-0}" -gt 3072 ] && [ -d out ]; then
