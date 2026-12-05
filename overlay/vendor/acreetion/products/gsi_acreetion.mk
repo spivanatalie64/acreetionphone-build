@@ -14,9 +14,14 @@ ACREETION_VERSION := 1.0
 # --- Identity: AcreetionPhone, not LineageOS, in the product props ---
 PRODUCT_BRAND := AcreetionPhone
 PRODUCT_MANUFACTURER := AcreetionPhone
-PRODUCT_BUILD_PROP_OVERRIDES += \
-    PRIVATE_BUILD_DESC="AcreetionPhone $(ACREETION_VERSION) userdebug" \
-    BUILD_DISPLAY_ID="AcreetionPhone $(ACREETION_VERSION)"
+# No PRODUCT_BUILD_PROP_OVERRIDES: run 36's ninja died at
+# system-build.prop with 'Key "PRIVATE_BUILD_DESC" isn't a
+# valid prop override' -- Android 15's gen_build_prop only
+# accepts keys that exist in the Soong product config, and
+# neither PRIVATE_BUILD_DESC nor BUILD_DISPLAY_ID is one
+# (the build description is derived now). Identity rides on
+# PRODUCT_BRAND/MANUFACTURER and the ro.acreetion.* /
+# ro.modversion system properties below instead.
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.acreetion.version=$(ACREETION_VERSION) \
     ro.acreetion.maintainer=Natalie \
