@@ -217,15 +217,22 @@ jobs:
           # "is mounted" -- that was the whole swap mystery).
           # soong_build analysis peaks above the 16 GB RAM
           # (heartbeat-measured), so this headroom is load-bearing.
-          # 24 GB: run 28 proved analysis survives ONLY with
-          # this much swap (runs 29-31, at 8 GB, all died in
-          # re-analysis -- a tar-restored out/ does NOT skip
-          # analysis; run 31 telemetry: soong_build 13 GB RSS,
-          # swap full at +5 min). The compile step SHRINKS
-          # this file back to 8 GB at the first invocation
-          # boundary after build.ninja exists, returning
-          # 16 GB of disk to the ninja phase.
-          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=24576 status=none
+          # ADAPTIVE size (run 38): 24 GB is what full analysis
+          # wants (run 28), but run 37 died IN THIS STEP -- the
+          # restored out/ had grown to ~20 GB, leaving ~16 GB
+          # free, and the fixed 24 GB dd filled the disk to
+          # zero and took the agent with it. Size the file
+          # from actual free space, always keeping an 8 GB
+          # reserve for the build: when out/ is small (early
+          # runs) this still yields the full 24 GB; as out/
+          # grows across runs the swap shrinks instead of
+          # eating the disk the ninja phase needs.
+          FREE_MB=$(df -m / | awk 'NR==2 {print $4}')
+          SWAP_MB=$(( FREE_MB - 8192 ))
+          [ "$SWAP_MB" -gt 24576 ] && SWAP_MB=24576
+          [ "$SWAP_MB" -lt 2048 ] && SWAP_MB=2048
+          echo "disk free ${FREE_MB} MB; creating /swapfile2 of ${SWAP_MB} MB"
+          sudo dd if=/dev/zero of=/swapfile2 bs=1M count="$SWAP_MB" status=none
           echo "dd rc=$?"
           sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2; echo "mkswap rc=$?"
