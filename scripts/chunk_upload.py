@@ -17,7 +17,11 @@ import subprocess
 import sys
 import tempfile
 
-CHUNK = 1_900_000_000
+# Chunk size: release assets cap at 2 GB. Callers on a nearly
+# full disk set CHUNK_BYTES smaller (e.g. 512 MB) so the temp
+# file for one chunk cannot itself exhaust the disk mid-save
+# (run 43's step-end save died exactly that way).
+CHUNK = int(os.environ.get("CHUNK_BYTES", "1900000000"))
 
 
 def main():
