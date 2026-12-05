@@ -217,15 +217,15 @@ jobs:
           # "is mounted" -- that was the whole swap mystery).
           # soong_build analysis peaks above the 16 GB RAM
           # (heartbeat-measured), so this headroom is load-bearing.
-          # 24 GB in run 28 got analysis THROUGH (with the GC
-          # caps) -- and then disk became the binding constraint
-          # (2,082 MB free at step end; out/ had grown ~7 GB).
-          # 8 GB from run 29: analysis is now CACHED in the
-          # restored out/ (run 28 invocations 2/3 re-checked in
-          # ~85 s with swap nearly empty), so the swap only has
-          # to cover ninja-phase spikes, and the freed 16 GB is
-          # room for ninja objects, which is what runs now.
-          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192 status=none
+          # 24 GB: run 28 proved analysis survives ONLY with
+          # this much swap (runs 29-31, at 8 GB, all died in
+          # re-analysis -- a tar-restored out/ does NOT skip
+          # analysis; run 31 telemetry: soong_build 13 GB RSS,
+          # swap full at +5 min). The compile step SHRINKS
+          # this file back to 8 GB at the first invocation
+          # boundary after build.ninja exists, returning
+          # 16 GB of disk to the ninja phase.
+          sudo dd if=/dev/zero of=/swapfile2 bs=1M count=24576 status=none
           echo "dd rc=$?"
           sudo chmod 600 /swapfile2
           sudo mkswap /swapfile2; echo "mkswap rc=$?"
@@ -321,7 +321,7 @@ jobs:
                 echo "top_rss:"; ps -eo rss,comm --no-headers 2>/dev/null | sort -rn | head -5
                 echo "ninja_latest:"; grep -E '^\[ *[0-9]+%' "$GITHUB_WORKSPACE/build.log" 2>/dev/null | tail -1 || echo "(none yet)"
               } > "$GITHUB_WORKSPACE/status.txt" 2>/dev/null
-              gh release upload telemetry "$GITHUB_WORKSPACE/status.txt" --clobber \
+              timeout 25 gh release upload telemetry "$GITHUB_WORKSPACE/status.txt" --clobber \
                 -R spivanatalie64/acreetionphone-build >/dev/null 2>&1 || true
               sleep 60
             done ) &
@@ -353,8 +353,31 @@ jobs:
           # out/soong/build.ninja, the next one skips re-analysis
           # (inputs unchanged) and goes (nearly) straight to
           # ninja -- resume WITHIN the run, not just across runs.
-          SLICE=$(( ${{ inputs.build_minutes }} * 60 / 3 ))
+          # Slices: invocation 1 is analysis-length (~22%), the
+          # rest split the remainder for ninja. At each boundary,
+          # if analysis is done (build.ninja exists) and the
+          # 24 GB analysis swapfile is still up, shrink it to
+          # 8 GB: soong has exited by then (its swap pages are
+          # released, so swapoff can drain), and the ninja phase
+          # needs the 16 GB of disk far more than the swap.
+          TOTAL=$(( ${{ inputs.build_minutes }} * 60 ))
+          S1=$(( TOTAL * 22 / 100 )); S2=$(( (TOTAL - S1) / 2 )); S3=$(( TOTAL - S1 - S2 ))
           for attempt in 1 2 3; do
+            case $attempt in 1) SLICE=$S1;; 2) SLICE=$S2;; *) SLICE=$S3;; esac
+            if [ "$attempt" -gt 1 ] && [ -f out/soong/build.acreetion_gsi_arm64.ninja ]; then
+              SZ=$(stat -c%s /swapfile2 2>/dev/null || echo 0)
+              if [ "$SZ" -gt 12884901888 ]; then
+                echo "=== shrinking /swapfile2 24G -> 8G (analysis done; disk to ninja) ==="
+                if sudo swapoff /swapfile2; then
+                  sudo rm -f /swapfile2
+                  sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192 status=none
+                  sudo chmod 600 /swapfile2; sudo mkswap /swapfile2 >/dev/null; sudo swapon /swapfile2 || true
+                else
+                  echo "swapoff failed (continuing with 24G; disk stays tight)"
+                fi
+                df -h /; free -h
+              fi
+            fi
             echo "=== build invocation $attempt of 3 (slice ${SLICE}s) ==="
             if timeout --signal=TERM "$SLICE" m systemimage -j"$(nproc)" 2>&1 | tee -a "$GITHUB_WORKSPACE/build.log"; then
               echo "build invocation $attempt: SUCCESS"
