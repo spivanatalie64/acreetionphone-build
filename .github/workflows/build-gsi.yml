@@ -367,18 +367,23 @@ jobs:
           # out/soong/build.ninja, the next one skips re-analysis
           # (inputs unchanged) and goes (nearly) straight to
           # ninja -- resume WITHIN the run, not just across runs.
-          # Slices: invocation 1 is analysis-length (~22%), the
-          # rest split the remainder for ninja. At each boundary,
-          # if analysis is done (build.ninja exists) and the
-          # 24 GB analysis swapfile is still up, shrink it to
-          # 8 GB: soong has exited by then (its swap pages are
-          # released, so swapoff can drain), and the ninja phase
-          # needs the 16 GB of disk far more than the swap.
+          # Slices: invocation 1 covers analysis + kati + the
+          # start of ninja (~40%), the rest split the remainder.
+          # At each boundary, IF kati has actually run (build.log
+          # shows its 'including' lines -- run 35 proved that
+          # build.ninja merely existing is NOT enough: a
+          # timeout-killed invocation 1 left soong wanting a
+          # full-memory redo in invocation 2, after the shrink
+          # had already fired on the ninja-file check alone)
+          # and the 24 GB analysis swapfile is still up, shrink
+          # it to 8 GB: soong is done by then (its swap pages
+          # are released, so swapoff can drain), and the ninja
+          # phase needs the 16 GB of disk far more.
           TOTAL=$(( ${{ inputs.build_minutes }} * 60 ))
-          S1=$(( TOTAL * 22 / 100 )); S2=$(( (TOTAL - S1) / 2 )); S3=$(( TOTAL - S1 - S2 ))
+          S1=$(( TOTAL * 40 / 100 )); S2=$(( (TOTAL - S1) / 2 )); S3=$(( TOTAL - S1 - S2 ))
           for attempt in 1 2 3; do
             case $attempt in 1) SLICE=$S1;; 2) SLICE=$S2;; *) SLICE=$S3;; esac
-            if [ "$attempt" -gt 1 ] && [ -f out/soong/build.acreetion_gsi_arm64.ninja ]; then
+            if [ "$attempt" -gt 1 ] && [ -f out/soong/build.acreetion_gsi_arm64.ninja ] && grep -q 'including' "$GITHUB_WORKSPACE/build.log" 2>/dev/null; then
               SZ=$(stat -c%s /swapfile2 2>/dev/null || echo 0)
               if [ "$SZ" -gt 12884901888 ]; then
                 echo "=== shrinking /swapfile2 24G -> 8G (analysis done; disk to ninja) ==="
