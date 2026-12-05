@@ -369,7 +369,7 @@ jobs:
               FREE=$(df -m / | awk 'NR==2 {print $4}')
               if [ "${FREE:-0}" -gt 3072 ] && [ -d out ]; then
                 echo "[banker $(date -u +%H:%M:%S)] snapshotting out/ (disk free ${FREE} MB)"
-                tar -cf - out | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+                tar -cf - out | zstd -6 -T0 -q | CHUNK_BYTES=536870912 python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
                   spivanatalie64/acreetionphone-build out-cache out.tar.zst \
                   || echo "[banker] snapshot failed (continuing)"
               else
@@ -436,31 +436,38 @@ jobs:
         run: |
           set -uo pipefail
           if [ -d "$GITHUB_WORKSPACE/tree/out" ] && [ -n "$(ls -A "$GITHUB_WORKSPACE/tree/out" 2>/dev/null)" ]; then
-            if gh release view out-cache >/dev/null 2>&1; then
-              for a in $(gh release view out-cache --json assets -q '.assets[].name'); do
-                gh release delete-asset out-cache "$a" -y || true
-              done
-            else
+            # NO delete-first (run 43): the old flow deleted every
+            # asset, then died mid-upload at disk-zero, leaving
+            # the release EMPTY and destroying the banked state
+            # (including that run's banker snapshots). Uploads
+            # clobber same-name assets; the sums file (written
+            # last) defines the valid snapshot, and stale chunks
+            # beyond it are cleaned up AFTER the new sums land.
+            gh release view out-cache >/dev/null 2>&1 || \
               gh release create out-cache --title "out/ resume cache" \
                 --notes "Rolling out/ snapshot so the GSI build resumes across runner deaths. Internal build cache; not a product release."
-            fi
             cd "$GITHUB_WORKSPACE/tree"
-            tar -cf - out | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+            tar -cf - out | zstd -6 -T0 -q | CHUNK_BYTES=536870912 python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
               spivanatalie64/acreetionphone-build out-cache out.tar.zst
             cd "$GITHUB_WORKSPACE"
+            # Post-save cleanup: drop chunk assets the new sums
+            # file does not list (leftovers of a larger bank).
+            if [ -f /tmp/chunk-sums.txt ] || gh release download out-cache -p 'out.tar.zst-CHUNKS.sha256' -O /tmp/chunk-sums.txt >/dev/null 2>&1; then
+              for a in $(gh release view out-cache --json assets -q '.assets[].name'); do
+                case "$a" in
+                  out.tar.zst-CHUNKS.sha256) ;;
+                  out.tar.zst.*) grep -q "  $a\$" /tmp/chunk-sums.txt || gh release delete-asset out-cache "$a" -y || true ;;
+                esac
+              done
+            fi
             echo "out saved"
           else
             echo "no out/ content to save"
           fi
           if [ -d "$HOME/.ccache" ] && [ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]; then
-            if gh release view ccache-cache >/dev/null 2>&1; then
-              for a in $(gh release view ccache-cache --json assets -q '.assets[].name'); do
-                gh release delete-asset ccache-cache "$a" -y || true
-              done
-            else
+            gh release view ccache-cache >/dev/null 2>&1 || \
               gh release create ccache-cache --title "ccache cache" \
                 --notes "Rolling ccache for the AcreetionPhone GSI build. Internal build cache; not a product release."
-            fi
             # Streamed upload (peak extra disk = one chunk): a
             # tar-to-file + split peaks at ~2x the archive, which
             # the build disk cannot spare next to out/.
