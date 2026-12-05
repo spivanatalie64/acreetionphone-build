@@ -274,8 +274,15 @@ jobs:
           # analysis were lost unbanked. With the agent at
           # oom_score_adj -1000, the kernel picks the build
           # instead; the step then ends and out/ gets banked.
-          for p in $(pgrep -f 'Runner\.(Listener|Worker)' || true); do
+          for p in $(pgrep -f 'Runner' || true); do
             echo -1000 | sudo tee "/proc/$p/oom_score_adj" >/dev/null 2>&1 || true
+          done
+          # Verify the protection actually landed (run 29 died
+          # agent-first at ~51 min with NO log uploaded, so
+          # whether the run-28 pattern ever matched is unknown;
+          # print the agent processes and their scores).
+          for p in $(pgrep -f 'Runner' || true); do
+            echo "agent pid $p oom_score_adj=$(cat /proc/$p/oom_score_adj 2>/dev/null || echo '?')"
           done
           # 30 s heartbeat: memory/swap/disk trajectory in the
           # step log, so any death is diagnosable after the fact.
@@ -288,6 +295,30 @@ jobs:
               sleep 30
             done ) &
           HB_PID=$!
+          # Periodic banker (run 30): run 29 compiled ninja for
+          # ~51 minutes, then the agent died with no log upload
+          # and NO save -- the whole run's progress was lost
+          # because banking only happened at step end. Every
+          # 30 min, snapshot out/ to the out-cache release so an
+          # agent death costs at most ~30 min of compile. The
+          # disk guard matters: a snapshot writes a temp chunk
+          # (up to 1.9 GB) before uploading, so skip when free
+          # space is under 4 GB. chunk_upload writes the sums
+          # file last, so a death mid-snapshot leaves the
+          # previous complete snapshot restorable (sha-checked).
+          ( while :; do
+              sleep 1800
+              FREE=$(df -m / | awk 'NR==2 {print $4}')
+              if [ "${FREE:-0}" -gt 4096 ] && [ -d out ]; then
+                echo "[banker $(date -u +%H:%M:%S)] snapshotting out/ (disk free ${FREE} MB)"
+                tar -cf - out | zstd -6 -T0 -q | python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
+                  spivanatalie64/acreetionphone-build out-cache out.tar.zst \
+                  || echo "[banker] snapshot failed (continuing)"
+              else
+                echo "[banker $(date -u +%H:%M:%S)] skipped (disk free ${FREE:-?} MB)"
+              fi
+            done ) &
+          BANK_PID=$!
           # Up to 3 build invocations inside the budget: when an
           # invocation dies or times out AFTER analysis wrote
           # out/soong/build.ninja, the next one skips re-analysis
@@ -304,6 +335,7 @@ jobs:
             ls out/target/product/*/system.img >/dev/null 2>&1 && { echo "system.img exists; stopping invocations"; break; }
           done
           kill "$HB_PID" 2>/dev/null || true
+          kill "$BANK_PID" 2>/dev/null || true
           echo "compile pipeline done"
           ccache -s
           ls -la out/target/product/*/system.img 2>/dev/null || echo "NO system.img yet"
