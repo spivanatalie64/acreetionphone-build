@@ -358,16 +358,20 @@ jobs:
           TEL_PID=$!
           # Periodic banker: snapshot out/ to the out-cache
           # release so an agent death costs bounded compile
-          # time. First at +10 min, then every 20 min. The
-          # disk guard matters: a snapshot writes a temp chunk
-          # (up to 1.9 GB) before uploading, so skip when free
-          # space is under 3 GB. chunk_upload writes the sums
-          # file last, so a death mid-snapshot leaves the
+          # time. First at +3 min, then every 20 min. The disk
+          # guard matters: a snapshot writes a temp chunk
+          # before uploading, so skip when free space is too
+          # low -- 2 GB since the 512 MB chunk switch (run 44)
+          # shrank the temp peak; the old 3 GB guard, set for
+          # 1.9 GB chunks, skipped EVERY snapshot in run 53
+          # (df started at ~3.4 GB and only fell), wasting
+          # the whole run's progress. chunk_upload writes the
+          # sums file last, so a death mid-snapshot leaves the
           # previous complete snapshot restorable (sha-checked).
-          ( sleep 360
+          ( sleep 180
             while :; do
               FREE=$(df -m / | awk 'NR==2 {print $4}')
-              if [ "${FREE:-0}" -gt 3072 ] && [ -d out ]; then
+              if [ "${FREE:-0}" -gt 2048 ] && [ -d out ]; then
                 echo "[banker $(date -u +%H:%M:%S)] snapshotting out/ (disk free ${FREE} MB)"
                 tar -cf - out | zstd -6 -T0 -q | CHUNK_BYTES=536870912 python3 "$GITHUB_WORKSPACE/scripts/chunk_upload.py" \
                   spivanatalie64/acreetionphone-build out-cache out.tar.zst \
