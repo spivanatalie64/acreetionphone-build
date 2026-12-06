@@ -32,14 +32,30 @@ def run(cmd):
     subprocess.run(cmd, check=True)
 
 
+def download(tag, repo, name, work):
+    # Retry transient gh/network failures (run 51 died at chunk
+    # 14/15 with gh's "release not found" on a healthy release).
+    import time
+    for attempt in range(1, 5):
+        try:
+            run(["gh", "release", "download", tag, "-R", repo,
+                 "-p", name, "-D", work])
+            return
+        except subprocess.CalledProcessError:
+            if attempt == 4:
+                raise
+            print(f"[stream_restore] download of {name} failed "
+                  f"(attempt {attempt}); retrying", flush=True)
+            time.sleep(10 * attempt)
+
+
 def main():
     tag, prefix, dest = sys.argv[1], sys.argv[2], sys.argv[3]
     repo = sys.argv[4] if len(sys.argv) > 4 else DEFAULT_REPO
     os.makedirs(dest, exist_ok=True)
     work = tempfile.mkdtemp(prefix="restore-")
     sums_name = f"{prefix}-CHUNKS.sha256"
-    run(["gh", "release", "download", tag, "-R", repo,
-         "-p", sums_name, "-D", work])
+    download(tag, repo, sums_name, work)
     entries = []
     with open(os.path.join(work, sums_name)) as f:
         for line in f:
@@ -59,8 +75,7 @@ def main():
     try:
         for i, (digest, name) in enumerate(entries):
             path = os.path.join(work, name)
-            run(["gh", "release", "download", tag, "-R", repo,
-                 "-p", name, "-D", work])
+            download(tag, repo, name, work)
             h = hashlib.sha256()
             with open(path, "rb") as f:
                 for block in iter(lambda: f.read(8 << 20), b""):
